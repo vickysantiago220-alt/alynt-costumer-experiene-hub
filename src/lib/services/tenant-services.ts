@@ -10,6 +10,13 @@ import { responseSubmissionSchema } from "@/lib/validations/responses";
 import { cycleCreateSchema, cycleUpdateSchema, surveyDraftSchema } from "@/lib/validations/surveys";
 import { ServiceConflictError, ServiceNotFoundError } from "@/lib/services/errors";
 
+class ForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ForbiddenError";
+  }
+}
+
 const scoped = (context: TenantContext) => ({ companyId: context.companyId });
 
 function snapshotFor(data: ReturnType<typeof surveyDraftSchema.parse>): Prisma.InputJsonValue {
@@ -222,6 +229,45 @@ export class SurveyService {
     if (result.count === 0) throw new ServiceNotFoundError("Survey");
     return { archived: true };
   }
+
+  async delete(context: TenantContext, surveyId: string) {
+    if (context.role !== "ADMIN") throw new ForbiddenError("Apenas usuários ADMIN podem excluir pesquisas permanentemente.");
+
+    return this.prisma.$transaction(async (tx) => {
+      const survey = await tx.survey.findFirst({
+        where: { id: surveyId, companyId: context.companyId },
+        select: { id: true, name: true },
+      });
+      if (!survey) throw new ServiceNotFoundError("Survey");
+
+      const [cycleCount, formCount, revisions] = await Promise.all([
+        tx.surveyCycle.count({ where: { companyId: context.companyId, surveyId } }),
+        tx.surveyForm.count({ where: { companyId: context.companyId, surveyId } }),
+        tx.surveyRevision.findMany({
+          where: { companyId: context.companyId, surveyId },
+          select: { id: true, status: true, publishedAt: true },
+        }),
+      ]);
+      const revisionIds = revisions.map((revision) => revision.id);
+      const mappingCount = revisionIds.length
+        ? await tx.integrationQuestionMapping.count({ where: { companyId: context.companyId, revisionId: { in: revisionIds } } })
+        : 0;
+      const hasPublishedHistory = revisions.some((revision) => revision.status === "PUBLISHED" || revision.publishedAt !== null);
+
+      if (cycleCount > 0 || formCount > 0 || mappingCount > 0 || hasPublishedHistory) {
+        throw new ServiceConflictError(
+          "Esta pesquisa possui ciclos, formulários, integrações ou histórico de publicação. Para preservar os dados, arquive a pesquisa em vez de excluí-la."
+        );
+      }
+
+      // As perguntas pertencem às revisões em rascunho; removemos primeiro os registros dependentes.
+      await tx.question.deleteMany({ where: { companyId: context.companyId, surveyId } });
+      await tx.surveyRevision.deleteMany({ where: { companyId: context.companyId, surveyId } });
+      await tx.survey.delete({ where: { id: survey.id } });
+
+      return { deleted: true, surveyId: survey.id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
 }
 
 export class CycleService {
@@ -279,10 +325,10 @@ export class CycleService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
-  async update(context: TenantContext, cycleId: string, input: unknown) {
+  async update(context: TenantContext, cycleId: string, input: unknown, surveyId?: string) {
     requirePermission(context.role, "cycles:write");
     const data = cycleUpdateSchema.parse(input);
-    const cycle = await this.prisma.surveyCycle.findFirst({ where: { id: cycleId, ...scoped(context), archivedAt: null } });
+    const cycle = await this.prisma.surveyCycle.findFirst({ where: { id: cycleId, ...scoped(context), ...(surveyId ? { surveyId } : {}), archivedAt: null } });
     if (!cycle) throw new ServiceNotFoundError("Cycle");
     const startsAt = data.startsAt === undefined ? cycle.startsAt : data.startsAt;
     const endsAt = data.endsAt === undefined ? cycle.endsAt : data.endsAt;
@@ -300,6 +346,52 @@ export class CycleService {
       },
       include: { _count: { select: { integrations: true } } },
     });
+  }
+
+  async delete(context: TenantContext, surveyId: string, cycleId: string) {
+    if (context.role !== "ADMIN") throw new ForbiddenError("Apenas usuários ADMIN podem excluir ciclos permanentemente.");
+
+    return this.prisma.$transaction(async (tx) => {
+      const cycle = await tx.surveyCycle.findFirst({
+        where: { id: cycleId, surveyId, companyId: context.companyId },
+        select: { id: true, name: true },
+      });
+      if (!cycle) throw new ServiceNotFoundError("Cycle");
+
+      const [integrationCount, responseCount, form] = await Promise.all([
+        tx.surveyCycleIntegration.count({ where: { companyId: context.companyId, cycleId } }),
+        tx.response.count({ where: { companyId: context.companyId, cycleId } }),
+        tx.surveyForm.findFirst({
+          where: { companyId: context.companyId, cycleId },
+          select: {
+            id: true,
+            publicPublishedAt: true,
+            _count: { select: { sources: true, responses: true, reviews: true, responseIdentities: true, reconciliations: true } },
+          },
+        }),
+      ]);
+
+      const formHasHistory = Boolean(form && (
+        form.publicPublishedAt !== null ||
+        form._count.sources > 0 ||
+        form._count.responses > 0 ||
+        form._count.reviews > 0 ||
+        form._count.responseIdentities > 0 ||
+        form._count.reconciliations > 0
+      ));
+
+      if (integrationCount > 0 || responseCount > 0 || formHasHistory) {
+        throw new ServiceConflictError(
+          "Este ciclo possui integrações, respostas, fontes ou histórico de publicação. Para preservar os dados, arquive o ciclo em vez de excluí-lo."
+        );
+      }
+
+      // O formulário lógico vazio é criado junto com o ciclo e pode ser removido com segurança.
+      if (form) await tx.surveyForm.delete({ where: { id: form.id } });
+      await tx.surveyCycle.delete({ where: { id: cycle.id } });
+
+      return { deleted: true, cycleId: cycle.id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 }
 

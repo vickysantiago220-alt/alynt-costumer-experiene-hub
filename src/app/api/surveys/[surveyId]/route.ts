@@ -37,3 +37,15 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return apiErrorResponse(error);
   }
 }
+
+
+export async function DELETE(request: Request, { params }: RouteContext) {
+  try {
+    const [{ surveyId }, companyId] = await Promise.all([params, Promise.resolve(companyIdFrom(request))]);
+    const context = await tenantContextFromRequest(request, companyId);
+    const result = await new SurveyService(prisma).delete(context, surveyId);
+    return NextResponse.json(result);
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+}
