@@ -1,0 +1,665 @@
+// Tenant isolation constraints protect referential integrity only. All reads and writes
+// still require server-side Membership authorization; see prisma/README.md for the RLS plan.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole {
+  OWNER
+  DIRECTOR
+  ADMIN
+  ANALYST
+  VIEWER
+}
+
+enum SurveyStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum SurveyType {
+  NPS
+  CSAT
+  CES
+  CUSTOM
+}
+
+enum SurveyRevisionStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum SurveyFormStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum SurveyFormSourceRole {
+  PRIMARY
+  COMPLEMENTARY
+}
+
+enum ResponseReconciliationStatus {
+  PENDING
+  MATCHED
+  PROMOTED
+  REJECTED
+}
+
+enum FormSourceReviewStatus {
+  OPEN
+  RESOLVED
+}
+
+enum CycleStatus {
+  PLANNED
+  OPEN
+  CLOSED
+  ARCHIVED
+}
+
+enum CycleEnvironment {
+  TEST
+  PRODUCTION
+}
+
+enum QuestionType {
+  NPS
+  CSAT
+  CES
+  TEXT
+  TEXT_SHORT
+  TEXT_LONG
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  DROPDOWN
+  NUMBER
+  SCALE
+}
+
+enum IntegrationProvider {
+  GOOGLE_FORMS
+  GOOGLE_SHEETS
+  WEBHOOK
+}
+
+enum IntegrationStatus {
+  INACTIVE
+  ACTIVE
+  ERROR
+}
+
+enum ActionPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ActionPlanStatus {
+  OPEN
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum ActionTaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  COMPLETED
+  CANCELLED
+}
+
+enum ActionEventType {
+  PLAN_CREATED
+  PLAN_UPDATED
+  TASK_CREATED
+  TASK_UPDATED
+  COMMENT
+  STATUS_CHANGED
+}
+
+model Company {
+  id                      String                           @id @default(cuid())
+  name                    String
+  slug                    String                           @unique
+  createdAt               DateTime                         @default(now())
+  updatedAt               DateTime                         @updatedAt
+  archivedAt              DateTime?
+  memberships             Membership[]
+  clients                 Client[]
+  solutions               Solution[]
+  clientSolutions         ClientSolution[]
+  surveys                 Survey[]
+  revisions               SurveyRevision[]
+  cycles                  SurveyCycle[]
+  forms                   SurveyForm[]
+  questions               Question[]
+  responses               Response[]
+  answers                 ResponseAnswer[]
+  integrations            Integration[]
+  formSources             SurveyFormSource[]
+  formSourceReviews       SurveyFormSourceBackfillReview[]
+  responseIdentities      ResponseSourceIdentity[]
+  responseReconciliations ResponseReconciliation[]
+  actionPlans             ActionPlan[]
+  actionTasks             ActionTask[]
+  actionEvents            ActionEvent[]
+
+  @@index([archivedAt, name])
+}
+
+model User {
+  id           String       @id @default(cuid())
+  name         String?
+  email        String       @unique
+  passwordHash String? // Password hash only; never store the password itself.
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  disabledAt   DateTime?
+  memberships  Membership[]
+}
+
+model Membership {
+  id            String         @id @default(cuid())
+  companyId     String
+  userId        String
+  role          MembershipRole @default(VIEWER)
+  createdAt     DateTime       @default(now())
+  revokedAt     DateTime?
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignedPlans ActionPlan[]   @relation("PlanAssignee")
+  assignedTasks ActionTask[]   @relation("TaskAssignee")
+  planEvents    ActionEvent[]  @relation("EventActor")
+
+  @@unique([companyId, userId])
+  @@unique([id, companyId])
+  @@index([userId, revokedAt, role])
+  @@index([companyId, revokedAt, role])
+}
+
+model Client {
+  id         String           @id @default(cuid())
+  companyId  String
+  name       String
+  email      String?
+  externalId String?
+  metadata   Json?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  archivedAt DateTime?
+  company    Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  cycles     SurveyCycle[]
+  solutions  ClientSolution[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, externalId])
+  @@index([companyId, archivedAt, name])
+  @@index([companyId, email])
+}
+
+model Solution {
+  id          String           @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  archivedAt  DateTime?
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  clients     ClientSolution[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, name])
+  @@index([companyId, archivedAt, name])
+}
+
+model ClientSolution {
+  companyId  String
+  clientId   String
+  solutionId String
+  createdAt  DateTime @default(now())
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  client     Client   @relation(fields: [clientId, companyId], references: [id, companyId], onDelete: Restrict)
+  solution   Solution @relation(fields: [solutionId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@id([clientId, solutionId])
+  @@index([clientId, companyId])
+  @@index([solutionId, companyId])
+  @@index([companyId, clientId])
+}
+
+model Survey {
+  id          String           @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  status      SurveyStatus     @default(DRAFT)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  archivedAt  DateTime?
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  revisions   SurveyRevision[]
+  cycles      SurveyCycle[]
+  forms       SurveyForm[]
+
+  @@unique([id, companyId])
+  @@index([companyId, status, archivedAt])
+}
+
+// Published revisions are immutable by application policy. Cycles and questions refer
+// to the same revision so editing a survey creates a new revision, not changed history.
+model SurveyRevision {
+  id          String                       @id @default(cuid())
+  companyId   String
+  surveyId    String
+  version     Int
+  type        SurveyType                   @default(CUSTOM)
+  status      SurveyRevisionStatus         @default(PUBLISHED)
+  title       String
+  description String?
+  snapshot    Json // Immutable published configuration snapshot.
+  publishedAt DateTime?
+  company     Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  survey      Survey                       @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Restrict)
+  questions   Question[]
+  cycles      SurveyCycle[]
+  mappings    IntegrationQuestionMapping[]
+  forms       SurveyForm[]
+
+  @@unique([id, companyId, surveyId])
+  @@unique([surveyId, version])
+  @@index([surveyId, companyId])
+  @@index([companyId, surveyId, publishedAt])
+  @@index([companyId, status, publishedAt])
+}
+
+model SurveyCycle {
+  id           String                   @id @default(cuid())
+  companyId    String
+  surveyId     String
+  revisionId   String
+  clientId     String?
+  year         Int
+  name         String
+  status       CycleStatus              @default(PLANNED)
+  environment  CycleEnvironment?
+  startsAt     DateTime?
+  endsAt       DateTime?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  archivedAt   DateTime?
+  company      Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  survey       Survey                   @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Restrict)
+  revision     SurveyRevision           @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  client       Client?                  @relation(fields: [clientId, companyId], references: [id, companyId], onDelete: Restrict)
+  integrations SurveyCycleIntegration[]
+  form         SurveyForm?
+
+  @@unique([id, companyId, surveyId, revisionId])
+  @@index([surveyId, companyId])
+  @@index([revisionId, companyId, surveyId])
+  @@index([companyId, surveyId, year, status])
+  @@index([clientId, companyId])
+}
+
+// One logical form belongs to a cycle. Provider connections are separate source records.
+model SurveyForm {
+  id                String           @id @default(cuid())
+  companyId         String
+  surveyId          String
+  revisionId        String
+  cycleId           String           @unique
+  name              String
+  status            SurveyFormStatus @default(DRAFT)
+  publicTokenHash   String?          @unique
+  publicPublishedAt DateTime?
+  publicRevokedAt   DateTime?
+
+  createdAt          DateTime                         @default(now())
+  updatedAt          DateTime                         @updatedAt
+  company            Company                          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  survey             Survey                           @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Restrict)
+  revision           SurveyRevision                   @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  cycle              SurveyCycle                      @relation(fields: [cycleId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
+  sources            SurveyFormSource[]
+  responses          Response[]
+  reviews            SurveyFormSourceBackfillReview[]
+  responseIdentities ResponseSourceIdentity[]
+  reconciliations    ResponseReconciliation[]
+
+  @@unique([id, companyId])
+  @@unique([cycleId, companyId, surveyId, revisionId])
+  @@unique([id, companyId, surveyId, revisionId, cycleId])
+  @@index([companyId, surveyId, status])
+}
+
+model Question {
+  id          String                       @id @default(cuid())
+  companyId   String
+  surveyId    String
+  revisionId  String
+  externalKey String? // Stable internal key across revisions when applicable.
+  text        String
+  type        QuestionType
+  required    Boolean                      @default(false)
+  position    Int
+  minValue    Decimal?                     @db.Decimal(12, 4)
+  maxValue    Decimal?                     @db.Decimal(12, 4)
+  options     Json?
+  createdAt   DateTime                     @default(now())
+  company     Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  revision    SurveyRevision               @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  answers     ResponseAnswer[]
+  mappings    IntegrationQuestionMapping[]
+
+  @@unique([id, companyId, surveyId, revisionId])
+  @@unique([revisionId, position])
+  @@unique([revisionId, externalKey])
+  @@index([revisionId, companyId, surveyId])
+  @@index([companyId, surveyId, revisionId])
+}
+
+model Integration {
+  id                    String                       @id @default(cuid())
+  companyId             String
+  provider              IntegrationProvider
+  name                  String
+  externalFormId        String?
+  status                IntegrationStatus            @default(INACTIVE)
+  credentialsCiphertext Bytes? // Encrypted envelope; nonce/tag/key version belong in the envelope.
+  settings              Json?
+  lastSyncedAt          DateTime?
+  createdAt             DateTime                     @default(now())
+  updatedAt             DateTime                     @updatedAt
+  archivedAt            DateTime?
+  company               Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  cycles                SurveyCycleIntegration[]
+  formSources           SurveyFormSource[]
+  mappings              IntegrationQuestionMapping[]
+
+  @@unique([id, companyId])
+  @@unique([id, companyId, provider])
+  @@unique([companyId, provider, externalFormId])
+  @@index([companyId, provider, status, archivedAt])
+}
+
+// Legacy response binding retained for existing responses. A logical form is unique per cycle.
+model SurveyCycleIntegration {
+  companyId     String
+  cycleId       String
+  surveyId      String
+  revisionId    String
+  integrationId String
+  createdAt     DateTime                         @default(now())
+  cycle         SurveyCycle                      @relation(fields: [cycleId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
+  integration   Integration                      @relation(fields: [integrationId, companyId], references: [id, companyId], onDelete: Restrict)
+  responses     Response[]
+  sourceReviews SurveyFormSourceBackfillReview[]
+
+  @@id([cycleId, integrationId])
+  @@unique([cycleId, integrationId, companyId, surveyId, revisionId])
+  @@index([cycleId, companyId, surveyId, revisionId])
+  @@index([integrationId, companyId])
+  @@index([companyId, cycleId])
+}
+
+model SurveyFormSource {
+  id                 String                   @id @default(cuid())
+  companyId          String
+  formId             String
+  integrationId      String
+  sourceType         IntegrationProvider
+  sourceRole         SurveyFormSourceRole
+  externalResourceId String?
+  configuration      Json?
+  status             IntegrationStatus        @default(INACTIVE)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  company            Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  form               SurveyForm               @relation(fields: [formId, companyId], references: [id, companyId], onDelete: Restrict)
+  integration        Integration              @relation(fields: [integrationId, companyId, sourceType], references: [id, companyId, provider], onDelete: Restrict)
+  responseIdentities ResponseSourceIdentity[]
+  reconciliations    ResponseReconciliation[]
+  responses          Response[]
+
+  @@unique([id, companyId, formId, integrationId])
+  @@unique([id, companyId, formId])
+  @@unique([formId, sourceRole])
+  @@unique([companyId, sourceType, externalResourceId])
+  @@index([companyId, formId, status])
+}
+
+// Ambiguous historical links remain intact in SurveyCycleIntegration and are reviewable here.
+model SurveyFormSourceBackfillReview {
+  id            String                 @id @default(cuid())
+  companyId     String
+  formId        String
+  cycleId       String
+  surveyId      String
+  revisionId    String
+  integrationId String
+  reason        String
+  status        FormSourceReviewStatus @default(OPEN)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  company       Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  form          SurveyForm             @relation(fields: [formId, companyId], references: [id, companyId], onDelete: Restrict)
+  legacyBinding SurveyCycleIntegration @relation(fields: [cycleId, integrationId, companyId, surveyId, revisionId], references: [cycleId, integrationId, companyId, surveyId, revisionId], onDelete: Restrict)
+
+  @@unique([cycleId, integrationId])
+  @@index([companyId, status, createdAt])
+}
+
+model IntegrationQuestionMapping {
+  id                 String         @id @default(cuid())
+  companyId          String
+  integrationId      String
+  surveyId           String
+  revisionId         String
+  questionId         String
+  externalQuestionId String
+  createdAt          DateTime       @default(now())
+  integration        Integration    @relation(fields: [integrationId, companyId], references: [id, companyId], onDelete: Restrict)
+  revision           SurveyRevision @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  question           Question       @relation(fields: [questionId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
+
+  @@unique([integrationId, revisionId, externalQuestionId])
+  @@unique([integrationId, questionId, revisionId])
+  @@index([integrationId, companyId])
+  @@index([revisionId, companyId, surveyId])
+  @@index([questionId, companyId, surveyId, revisionId])
+  @@index([companyId, integrationId, revisionId])
+}
+
+model Response {
+  id                          String                   @id @default(cuid())
+  companyId                   String
+  surveyId                    String
+  revisionId                  String
+  cycleId                     String
+  integrationId               String?
+  publicSubmissionKey         String?                  @unique
+  formId                      String?
+  formSourceId                String?
+  canonicalExternalResponseId String?
+  externalResponseId          String?
+  ingestionKey                String // Mandatory server-issued/source key for safe idempotency when source IDs are absent.
+  respondentEmail             String?
+  submittedAt                 DateTime                 @default(now())
+  receivedAt                  DateTime                 @default(now())
+  payloadFingerprint          String? // Optional backend-computed fingerprint; not a substitute for source ID.
+  company                     Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  cycleIntegration            SurveyCycleIntegration?  @relation(fields: [cycleId, integrationId, companyId, surveyId, revisionId], references: [cycleId, integrationId, companyId, surveyId, revisionId], onDelete: Restrict)
+  form                        SurveyForm?              @relation(fields: [formId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  formSource                  SurveyFormSource?        @relation(fields: [formSourceId, companyId, formId, integrationId], references: [id, companyId, formId, integrationId], onDelete: Restrict)
+  answers                     ResponseAnswer[]
+  actionPlans                 ActionPlan[]
+  sourceIdentities            ResponseSourceIdentity[]
+  reconciliations             ResponseReconciliation[]
+
+  @@unique([id, companyId, surveyId, revisionId, cycleId])
+  @@unique([id, companyId, formId])
+  @@unique([formId, canonicalExternalResponseId])
+  @@unique([integrationId, externalResponseId])
+  @@unique([integrationId, ingestionKey])
+  @@index([cycleId, integrationId, companyId, surveyId, revisionId])
+  @@index([cycleId, companyId])
+  @@index([integrationId, companyId, receivedAt])
+  @@index([companyId, submittedAt])
+}
+
+// Source-specific external IDs can be confirmed against one canonical response.
+model ResponseSourceIdentity {
+  id                 String           @id @default(cuid())
+  companyId          String
+  formId             String
+  formSourceId       String
+  responseId         String
+  externalResponseId String
+  createdAt          DateTime         @default(now())
+  company            Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  form               SurveyForm       @relation(fields: [formId, companyId], references: [id, companyId], onDelete: Restrict)
+  formSource         SurveyFormSource @relation(fields: [formSourceId, companyId, formId], references: [id, companyId, formId], onDelete: Restrict)
+  response           Response         @relation(fields: [responseId, companyId, formId], references: [id, companyId, formId], onDelete: Restrict)
+
+  @@unique([formSourceId, externalResponseId])
+  @@unique([id, companyId, formId])
+  @@index([companyId, formId, responseId])
+}
+
+// Rows without a guaranteed common response ID stay outside metrics until reviewed.
+model ResponseReconciliation {
+  id                 String                       @id @default(cuid())
+  companyId          String
+  formId             String
+  formSourceId       String
+  externalResponseId String
+  payload            Json
+  status             ResponseReconciliationStatus @default(PENDING)
+  responseId         String?
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+  company            Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  form               SurveyForm                   @relation(fields: [formId, companyId], references: [id, companyId], onDelete: Restrict)
+  formSource         SurveyFormSource             @relation(fields: [formSourceId, companyId, formId], references: [id, companyId, formId], onDelete: Restrict)
+  response           Response?                    @relation(fields: [responseId, companyId, formId], references: [id, companyId, formId], onDelete: Restrict)
+
+  @@unique([formSourceId, externalResponseId])
+  @@index([companyId, formId, status, createdAt])
+}
+
+// Denormalized scope columns let PostgreSQL enforce that response and question are from
+// the same company, survey, revision, and cycle snapshot.
+model ResponseAnswer {
+  id          String       @id @default(cuid())
+  companyId   String
+  surveyId    String
+  revisionId  String
+  cycleId     String
+  responseId  String
+  questionId  String
+  value       Json
+  createdAt   DateTime     @default(now())
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  response    Response     @relation(fields: [responseId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  question    Question     @relation(fields: [questionId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
+  actionPlans ActionPlan[]
+
+  @@unique([responseId, questionId])
+  @@unique([id, companyId, responseId])
+  @@index([responseId, companyId, surveyId, revisionId, cycleId])
+  @@index([questionId, companyId, surveyId, revisionId])
+  @@index([companyId, cycleId])
+}
+
+model ActionPlan {
+  id                   String           @id @default(cuid())
+  companyId            String
+  responseId           String
+  responseSurveyId     String
+  responseRevisionId   String
+  responseCycleId      String
+  feedbackAnswerId     String?
+  title                String
+  description          String?
+  priority             ActionPriority   @default(MEDIUM)
+  status               ActionPlanStatus @default(OPEN)
+  dueAt                DateTime?
+  assigneeMembershipId String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  completedAt          DateTime?
+  archivedAt           DateTime?
+  company              Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  feedback             Response         @relation(fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  feedbackAnswer       ResponseAnswer?  @relation(fields: [feedbackAnswerId, companyId, responseId], references: [id, companyId, responseId], onDelete: Restrict)
+  assignee             Membership?      @relation("PlanAssignee", fields: [assigneeMembershipId, companyId], references: [id, companyId], onDelete: Restrict)
+  tasks                ActionTask[]
+  events               ActionEvent[]
+
+  @@unique([id, companyId])
+  @@index([companyId, status, priority, dueAt])
+  @@index([responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId])
+  @@index([responseId, companyId])
+  @@index([feedbackAnswerId, companyId, responseId])
+  @@index([assigneeMembershipId, companyId, status])
+}
+
+model ActionTask {
+  id                   String           @id @default(cuid())
+  companyId            String
+  actionPlanId         String
+  title                String
+  description          String?
+  status               ActionTaskStatus @default(TODO)
+  dueAt                DateTime?
+  assigneeMembershipId String?
+  position             Int              @default(0)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  completedAt          DateTime?
+  plan                 ActionPlan       @relation(fields: [actionPlanId, companyId], references: [id, companyId], onDelete: Restrict)
+  company              Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  assignee             Membership?      @relation("TaskAssignee", fields: [assigneeMembershipId, companyId], references: [id, companyId], onDelete: Restrict)
+  events               ActionEvent[]
+
+  @@unique([id, companyId])
+  @@unique([id, companyId, actionPlanId])
+  @@index([companyId])
+  @@index([actionPlanId, companyId, status, position])
+  @@index([assigneeMembershipId, companyId, status])
+}
+
+model ActionEvent {
+  id                String          @id @default(cuid())
+  companyId         String
+  actionPlanId      String
+  actionTaskId      String?
+  actorMembershipId String?
+  type              ActionEventType
+  body              String?
+  changes           Json?
+  createdAt         DateTime        @default(now())
+  company           Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  plan              ActionPlan      @relation(fields: [actionPlanId, companyId], references: [id, companyId], onDelete: Restrict)
+  task              ActionTask?     @relation(fields: [actionTaskId, companyId, actionPlanId], references: [id, companyId, actionPlanId], onDelete: Restrict)
+  actor             Membership?     @relation("EventActor", fields: [actorMembershipId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@index([actionPlanId, companyId, createdAt])
+  @@index([actionTaskId, companyId, actionPlanId])
+  @@index([actorMembershipId, companyId])
+  @@index([companyId, createdAt])
+}
