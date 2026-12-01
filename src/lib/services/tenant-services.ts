@@ -415,7 +415,35 @@ export class ResponseService {
     requirePermission(context.role, "responses:read");
     return this.prisma.response.findMany({
       where: { ...scoped(context), ...(cycleId ? { cycleId } : {}) },
-      include: { answers: true },
+      include: {
+        answers: {
+          include: {
+            question: {
+              select: { id: true, text: true, type: true, position: true },
+            },
+          },
+        },
+        form: {
+          include: {
+            survey: { select: { id: true, name: true } },
+            cycle: {
+              include: {
+                client: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
+        cycleIntegration: {
+          include: {
+            cycle: {
+              include: {
+                survey: { select: { id: true, name: true } },
+                client: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
+      },
       orderBy: { submittedAt: "desc" },
     });
   }
@@ -526,7 +554,72 @@ export class ActionPlanService {
     requirePermission(context.role, "actionPlans:read");
     return this.prisma.actionPlan.findMany({
       where: { ...scoped(context), archivedAt: null },
-      include: { tasks: { orderBy: { position: "asc" } }, events: { orderBy: { createdAt: "desc" }, take: 20 } },
+      include: {
+        feedback: {
+          include: {
+            answers: {
+              include: {
+                question: {
+                  select: { id: true, text: true, type: true, position: true },
+                },
+              },
+            },
+            form: {
+              include: {
+                survey: { select: { id: true, name: true } },
+                cycle: {
+                  include: {
+                    client: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
+            cycleIntegration: {
+              include: {
+                cycle: {
+                  include: {
+                    survey: { select: { id: true, name: true } },
+                    client: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        feedbackAnswer: {
+          include: {
+            question: {
+              select: { id: true, text: true, type: true },
+            },
+          },
+        },
+        assignee: {
+          include: {
+            user: { select: { id: true, name: true, email: true } },
+          },
+        },
+        tasks: {
+          orderBy: { position: "asc" },
+          include: {
+            assignee: {
+              include: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        },
+        events: {
+          orderBy: { createdAt: "desc" },
+          take: 20,
+          include: {
+            actor: {
+              include: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        },
+      },
       orderBy: [{ dueAt: "asc" }, { createdAt: "desc" }],
     });
   }
@@ -577,3 +670,4 @@ export class IntegrationService {
   }
 
 }
+

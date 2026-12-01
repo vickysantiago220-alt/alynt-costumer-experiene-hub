@@ -11,6 +11,8 @@ import {
 import AppShell from "@/components/app-shell";
 import SurveysWorkspace from "@/components/surveys/surveys-workspace";
 import ReportsWorkspace from "@/components/reports/reports-workspace";
+import ResponsesWorkspace from "@/components/responses/responses-workspace";
+import ActionPlansWorkspace from "@/components/action-plans/action-plans-workspace";
 import type { CompanyKey } from "@/lib/mock-data";
 import { tenantViewKey } from "@/lib/tenancy/view-key";
 
@@ -335,6 +337,18 @@ export default function Home() {
             companies={companies as ShellCompany[]}
             activeCompanyId={companyId}
           />
+        ) : page === "Respostas" ? (
+          <ResponsesWorkspace
+            key={tenantViewKey(companyId)}
+            companyId={companyId}
+            companyName={companyName}
+          />
+        ) : page === "Planos de ação" ? (
+          <ActionPlansWorkspace
+            key={tenantViewKey(companyId)}
+            companyId={companyId}
+            companyName={companyName}
+          />
         ) : page === "Relatórios" ? (
           <ReportsWorkspace
             key={tenantViewKey(companyId)}
@@ -348,5 +362,6 @@ export default function Home() {
     </AppShell>
   );
 }
+
 
 
