@@ -13,6 +13,7 @@ import SurveysWorkspace from "@/components/surveys/surveys-workspace";
 import ReportsWorkspace from "@/components/reports/reports-workspace";
 import ResponsesWorkspace from "@/components/responses/responses-workspace";
 import ActionPlansWorkspace from "@/components/action-plans/action-plans-workspace";
+import CompaniesAccessWorkspace from "@/components/companies/companies-access-workspace";
 import type { CompanyKey } from "@/lib/mock-data";
 import { tenantViewKey } from "@/lib/tenancy/view-key";
 
@@ -355,6 +356,13 @@ export default function Home() {
             companyId={companyId}
             companyName={companyName}
           />
+        ) : page === "Empresas e acessos" ? (
+          <CompaniesAccessWorkspace
+            key={tenantViewKey(companyId)}
+            companyId={companyId}
+            companyName={companyName}
+            role={companies.find((item) => item.companyId === companyId)?.role ?? "VIEWER"}
+          />
         ) : (
           <Placeholder page={page} />
         )
@@ -362,6 +370,3 @@ export default function Home() {
     </AppShell>
   );
 }
-
-
-
