@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Archive, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Copy, FilePlus2, GripVertical, HelpCircle, Layers3, LoaderCircle, Plus, Save, Search, Send, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Archive, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Copy, Eye, FilePlus2, GripVertical, HelpCircle, Layers3, LoaderCircle, Monitor, Plus, Save, Search, Send, Smartphone, Trash2, X } from "lucide-react";
 import { surveyQuestionTypes, surveyTypes } from "@/lib/validations/surveys";
 import type { CompanyKey } from "@/lib/mock-data";
 
@@ -230,6 +230,68 @@ function QuestionEditor({ questions, setQuestions, disabled = false }: { questio
   </div>;
 }
 
+function SurveyPreview({ title, description, questions, onClose }: {
+  title: string; description: string; questions: QuestionDraft[]; onClose: () => void;
+}) {
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [answers, setAnswers] = useState<Record<number, string | number | string[]>>({});
+  const [checked, setChecked] = useState(false);
+  const field = "mt-3 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-indigo-400";
+  const setAnswer = (i: number, v: string | number | string[]) => setAnswers((a) => ({ ...a, [i]: v }));
+  const missing = (i: number) => {
+    const v = answers[i];
+    return v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+  };
+  const missingCount = questions.filter((q, i) => q.required && missing(i)).length;
+
+  const fieldFor = (q: QuestionDraft, i: number) => {
+    const v = answers[i];
+    const opts = q.options.filter((o) => o.trim());
+    if (q.type === "NPS") return <div className="mt-4"><div className="grid grid-cols-6 gap-2 sm:grid-cols-11">{Array.from({length:11},(_,n)=><button key={n} type="button" onClick={()=>setAnswer(i,n)} className={`rounded-lg border py-3 text-sm font-semibold ${v===n?"border-indigo-600 bg-indigo-600 text-white":"border-slate-200 bg-white text-slate-600"}`}>{n}</button>)}</div><div className="mt-2 flex justify-between text-[11px] text-slate-400"><span>Pouco provável</span><span>Muito provável</span></div></div>;
+    if (["CSAT","CES","SCALE"].includes(q.type)) {
+      const min=q.minValue??1, max=q.maxValue??5, count=Math.min(50,Math.max(0,Math.floor(max-min)+1));
+      return <div className="mt-4"><div className="flex flex-wrap gap-2">{Array.from({length:count},(_,n)=>min+n).map(n=><button key={n} type="button" onClick={()=>setAnswer(i,n)} className={`min-w-10 flex-1 rounded-lg border px-3 py-3 text-sm font-semibold ${v===n?"border-indigo-600 bg-indigo-600 text-white":"border-slate-200 bg-white text-slate-600"}`}>{n}</button>)}</div><div className="mt-2 flex justify-between text-[11px] text-slate-400"><span>{min}</span><span>{max}</span></div></div>;
+    }
+    if (q.type==="SINGLE_CHOICE" || q.type==="MULTIPLE_CHOICE") {
+      const multi=q.type==="MULTIPLE_CHOICE", selected=Array.isArray(v)?v:[];
+      return <div className="mt-3 space-y-2">{opts.map(o=>{const active=multi?selected.includes(o):v===o;return <label key={o} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-3 text-sm"><input type={multi?"checkbox":"radio"} name={`preview-${i}`} checked={active} onChange={e=>multi?setAnswer(i,e.target.checked?[...selected,o]:selected.filter(x=>x!==o)):setAnswer(i,o)}/>{o}</label>})}</div>;
+    }
+    if(q.type==="DROPDOWN") return <select className={field} value={typeof v==="string"?v:""} onChange={e=>setAnswer(i,e.target.value)}><option value="">Selecione uma opção</option>{opts.map(o=><option key={o}>{o}</option>)}</select>;
+    if(q.type==="NUMBER") return <input type="number" className={field} min={q.minValue??undefined} max={q.maxValue??undefined} value={v===undefined?"":String(v)} onChange={e=>setAnswer(i,e.target.value)} placeholder="Digite sua resposta"/>;
+    if(q.type==="TEXT_SHORT") return <input className={field} value={typeof v==="string"?v:""} onChange={e=>setAnswer(i,e.target.value)} placeholder="Digite sua resposta"/>;
+    return <textarea rows={4} className={`${field} resize-y`} value={typeof v==="string"?v:""} onChange={e=>setAnswer(i,e.target.value)} placeholder="Escreva sua resposta..."/>;
+  };
+
+  return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-2 sm:p-5" role="dialog" aria-modal="true" aria-label="Prévia da pesquisa">
+    <div className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6">
+        <div><h2 className="text-sm font-bold text-slate-900">Prévia do formulário</h2><p className="mt-1 text-xs text-slate-500">Simulação · nenhuma resposta será registrada</p></div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={()=>setDevice("desktop")} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs ${device==="desktop"?"border-indigo-200 bg-indigo-50 text-indigo-700":"border-slate-200 text-slate-500"}`}><Monitor size={14}/> Desktop</button>
+          <button type="button" onClick={()=>setDevice("mobile")} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs ${device==="mobile"?"border-indigo-200 bg-indigo-50 text-indigo-700":"border-slate-200 text-slate-500"}`}><Smartphone size={14}/> Celular</button>
+          <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fechar"><X size={18}/></button>
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto bg-[#F6F7F9] p-3 sm:p-6"><div className={`mx-auto transition-all ${device==="mobile"?"max-w-[390px]":"max-w-2xl"}`}>
+        <div className="mb-5 flex items-center justify-between"><span className="text-lg font-bold text-slate-900">ALYNT</span><span className="text-[10px] tracking-widest text-slate-400">CUSTOMER INTELLIGENCE</span></div>
+        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm"><div className="h-2 bg-gradient-to-r from-indigo-500 via-blue-700 to-indigo-300"/><div className="p-5 sm:p-9">
+          <span className="inline-flex rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">PESQUISA DE EXPERIÊNCIA</span>
+          <h1 className="mt-5 text-2xl font-bold text-slate-900">{title.trim()||"Título da pesquisa"}</h1>
+          {description.trim()&&<p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-600">{description}</p>}
+          <div className="my-7 border-t border-slate-100"/>
+          {questions.length===0?<div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-400">Adicione perguntas no editor para visualizar o formulário.</div>:
+          <div className="space-y-5">{questions.map((q,i)=><section key={i} className="rounded-2xl border border-slate-100 bg-[#F6F7F9]/70 p-4 sm:p-6"><div className="flex items-start gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-100 text-xs font-bold text-indigo-700">{i+1}</span><div className="min-w-0 flex-1"><h3 className="text-sm font-semibold leading-6 text-slate-800">{q.text.trim()||`Pergunta ${i+1}`}{q.required&&<span className="ml-1 text-rose-500">*</span>}</h3>{fieldFor(q,i)}{checked&&q.required&&missing(i)&&<p className="mt-2 text-xs text-rose-600">Esta pergunta é obrigatória.</p>}</div></div></section>)}
+            {checked&&missingCount>0&&<div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{missingCount} pergunta(s) obrigatória(s) sem resposta.</div>}
+            {checked&&missingCount===0&&<div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"><strong>Simulação concluída!</strong><p className="mt-1">Nenhuma resposta foi registrada ou enviada.</p></div>}
+            <button type="button" onClick={()=>setChecked(true)} className="w-full rounded-xl bg-indigo-600 px-6 py-4 text-sm font-semibold text-white hover:bg-indigo-700">Testar envio das respostas →</button>
+            <p className="text-center text-xs text-slate-400">Esta é apenas uma simulação, sem gravação de dados.</p>
+          </div>}
+        </div></section><footer className="py-6 text-center text-xs text-slate-400">Pesquisa desenvolvida com tecnologia ALYNT</footer>
+      </div></div>
+    </div>
+  </div>;
+}
+
 export default function SurveysWorkspace({ companies, activeCompanyId }: { companies: CompanyOption[]; activeCompanyId?: string }) {
   const canManageActiveCompany = companies.some((company) => company.companyId === activeCompanyId && manageable(company.role));
   const [surveys, setSurveys] = useState<SurveyListItem[]>([]);
@@ -254,6 +316,7 @@ export default function SurveysWorkspace({ companies, activeCompanyId }: { compa
   const [cycleEnd, setCycleEnd] = useState("");
   const [publicLinks, setPublicLinks] = useState<Record<string, string>>({});
   const [publicBusyFormId, setPublicBusyFormId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const loadSurveys = useCallback(async () => {
     if (!activeCompanyId) {
@@ -536,6 +599,7 @@ export default function SurveysWorkspace({ companies, activeCompanyId }: { compa
   }
 
   const renderEditor = (onSubmit: (event: FormEvent<HTMLFormElement>) => void) => <form onSubmit={onSubmit} className="space-y-6">
+    <div className="flex justify-end"><button type="button" onClick={() => setPreviewOpen(true)} className="button-secondary"><Eye size={15}/> Visualizar formulário</button></div>
     <div className="grid gap-4 md:grid-cols-2">
       <label className="block"><span className="mb-1.5 block text-xs font-medium text-slate-600">Nome da pesquisa</span><input required maxLength={200} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="field" placeholder="Ex.: Experiência pós-atendimento"/></label>
       <label className="block"><span className="mb-1.5 block text-xs font-medium text-slate-600">Tipo</span><select value={draft.type} onChange={(event) => setDraft({ ...draft, type: event.target.value as SurveyType })} className="field">{surveyTypes.map((type) => <option key={type} value={type}>{typeLabel[type]}</option>)}</select></label>
@@ -544,6 +608,7 @@ export default function SurveysWorkspace({ companies, activeCompanyId }: { compa
     <div><div className="mb-3 flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-800">Perguntas</h3><p className="mt-1 text-[11px] text-slate-500">A ordem da lista será usada na pesquisa.</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">{draft.questions.length} pergunta(s)</span></div><QuestionEditor questions={draft.questions} setQuestions={(questions) => setDraft({ ...draft, questions })}/></div>
     {error && <div role="alert" className="rounded-lg bg-rose-50 px-4 py-3 text-xs text-rose-700">{error}</div>}
     <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => { setView(detail ? "detail" : "list"); setEditing(false); setError(""); }} className="button-secondary">Cancelar</button><button disabled={busy || !draft.name.trim()} className="button-primary"><Save size={15}/>{busy ? "Salvando…" : "Salvar rascunho"}</button></div>
+    {previewOpen && <SurveyPreview title={draft.name} description={draft.description} questions={draft.questions} onClose={() => setPreviewOpen(false)}/>}
   </form>;
 
   if (!activeCompanyId) return <section className="panel mx-auto max-w-2xl p-8 text-center"><h1 className="text-lg font-bold text-slate-900">Selecione uma empresa</h1><p className="mt-2 text-sm text-slate-500">Pesquisas e ciclos são independentes. Escolha EvolutionSoft ou Evolution MKT no seletor do cabeçalho para consultar um único contexto.</p></section>;
@@ -580,6 +645,15 @@ export default function SurveysWorkspace({ companies, activeCompanyId }: { compa
               {revision?.status === "DRAFT" && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-800 md:col-span-3">Esta revisão ainda é um rascunho. Publique-a para habilitar ciclos vinculados à versão atual.</div>}
             </div>}
             {tab === "Perguntas" && (editing ? renderEditor(saveChanges) : <div className="space-y-3">
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setPreviewOpen(true)} className="button-secondary"><Eye size={15}/> Visualizar formulário</button>
+              </div>
+              {previewOpen && revision && <SurveyPreview
+                title={revision.title || detail.name}
+                description={revision.description || detail.description || ""}
+                questions={revision.questions.map(toEditorQuestion)}
+                onClose={() => setPreviewOpen(false)}
+              />}
               {revision?.questions.map((question, index) => <div key={question.id} className="flex gap-3 rounded-xl border border-slate-200 p-4"><div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-xs font-bold text-indigo-700">{index + 1}</div><div className="min-w-0 flex-1"><div className="font-medium text-slate-800">{question.text}</div><div className="mt-2 flex flex-wrap gap-2"><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-600">{questionLabel[question.type]}</span>{question.required && <span className="rounded-full bg-rose-50 px-2 py-1 text-[10px] text-rose-700">Obrigatória</span>}</div></div></div>)}
               {!revision?.questions.length && <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-400">Nenhuma pergunta nesta revisão.</div>}
               {canEdit && revision?.status === "DRAFT" && <button onClick={startEditing} className="button-secondary mt-2"><Save size={14}/> Editar rascunho</button>}
