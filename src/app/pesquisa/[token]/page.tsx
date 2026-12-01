@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import Image from "next/image";
 
 type Question = {
   id: string;
@@ -88,7 +89,7 @@ export default function PublicSurveyPage() {
   function renderQuestion(question: Question) {
     const value = answers[question.id];
     const fieldClass =
-      "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10";
+      "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-[#2563FF] focus:ring-4 focus:ring-[#2563FF]/10";
 
     if (question.type === "NPS") {
       return (
@@ -101,8 +102,8 @@ export default function PublicSurveyPage() {
                 onClick={() => updateAnswer(question.id, index)}
                 className={`flex h-11 items-center justify-center rounded-xl border text-sm font-semibold transition ${
                   value === index
-                    ? "border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-200"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-indigo-400 hover:bg-indigo-50"
+                    ? "border-[#2563FF] bg-[#2563FF] text-white shadow-md shadow-[#BFD1FF]"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-[#6590FF] hover:bg-[#EEF3FF]"
                 }`}
               >
                 {index}
@@ -137,8 +138,8 @@ export default function PublicSurveyPage() {
                 onClick={() => updateAnswer(question.id, number)}
                 className={`flex h-12 min-w-12 flex-1 items-center justify-center rounded-xl border px-3 text-sm font-semibold transition ${
                   value === number
-                    ? "border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-200"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-indigo-400 hover:bg-indigo-50"
+                    ? "border-[#2563FF] bg-[#2563FF] text-white shadow-md shadow-[#BFD1FF]"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-[#6590FF] hover:bg-[#EEF3FF]"
                 }`}
               >
                 {number}
@@ -180,8 +181,8 @@ export default function PublicSurveyPage() {
               key={option}
               className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 text-sm transition ${
                 value === option
-                  ? "border-indigo-500 bg-indigo-50 text-indigo-800"
-                  : "border-slate-200 hover:border-indigo-300"
+                  ? "border-[#2563FF] bg-[#EEF3FF] text-[#1B3DAB]"
+                  : "border-slate-200 hover:border-[#94B2FF]"
               }`}
             >
               <input
@@ -190,7 +191,7 @@ export default function PublicSurveyPage() {
                 value={option}
                 checked={value === option}
                 onChange={() => updateAnswer(question.id, option)}
-                className="h-4 w-4 accent-indigo-600"
+                className="h-4 w-4 accent-[#2563FF]"
               />
               {option}
             </label>
@@ -229,8 +230,8 @@ export default function PublicSurveyPage() {
               key={option}
               className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 text-sm transition ${
                 selected.includes(option)
-                  ? "border-indigo-500 bg-indigo-50 text-indigo-800"
-                  : "border-slate-200 hover:border-indigo-300"
+                  ? "border-[#2563FF] bg-[#EEF3FF] text-[#1B3DAB]"
+                  : "border-slate-200 hover:border-[#94B2FF]"
               }`}
             >
               <input
@@ -243,7 +244,7 @@ export default function PublicSurveyPage() {
 
                   updateAnswer(question.id, next);
                 }}
-                className="h-4 w-4 accent-indigo-600"
+                className="h-4 w-4 accent-[#2563FF]"
               />
               {option}
             </label>
@@ -375,9 +376,9 @@ export default function PublicSurveyPage() {
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-5">
+      <main className="flex min-h-screen items-center justify-center bg-[#F6F7F9] px-5">
         <div className="text-center">
-          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-indigo-100 border-t-indigo-600" />
+          <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-[#DDE7FF] border-t-[#2563FF]" />
           <p className="mt-4 text-sm text-slate-500">
             Preparando sua pesquisa...
           </p>
@@ -388,7 +389,7 @@ export default function PublicSurveyPage() {
 
   if (error && !form) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-5">
+      <main className="flex min-h-screen items-center justify-center bg-[#F6F7F9] px-5">
         <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-9 text-center shadow-sm">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-2xl">
             !
@@ -407,7 +408,7 @@ export default function PublicSurveyPage() {
 
   if (success) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-5 py-10">
+      <main className="flex min-h-screen items-center justify-center bg-[#F6F7F9] px-5 py-10">
         <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-9 text-center shadow-sm">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-3xl text-emerald-600">
             ✓
@@ -418,7 +419,7 @@ export default function PublicSurveyPage() {
           <p className="mt-3 text-sm leading-6 text-slate-500">
             Suas respostas foram registradas com sucesso. Sua opinião é muito importante para nós.
           </p>
-          <div className="mt-8 text-xs font-semibold tracking-widest text-indigo-600">
+          <div className="mt-8 text-xs font-semibold tracking-widest text-[#2563FF]">
             ALYNT
           </div>
         </div>
@@ -427,27 +428,27 @@ export default function PublicSurveyPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f5f6fb] px-4 py-8 sm:px-6 sm:py-12">
+    <main className="min-h-screen bg-[#F6F7F9] px-4 py-8 sm:px-6 sm:py-12">
       <div className="mx-auto max-w-2xl">
         <header className="mb-8 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-lg font-bold text-white">
-              A
-            </div>
-            <span className="text-lg font-bold tracking-tight text-slate-900">
-              ALYNT
-            </span>
-          </div>
-          <span className="text-xs font-medium text-slate-400">
-            CUSTOMER EXPERIENCE
+          <Image
+            src="/brand/logo-horizontal-black.svg"
+            alt="ALYNT — Customer Intelligence Platform"
+            width={150}
+            height={42}
+            priority
+            className="h-auto w-[150px]"
+          />
+          <span className="text-[10px] font-medium tracking-[.14em] text-[#8B93A7]">
+            CUSTOMER INTELLIGENCE
           </span>
         </header>
 
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="h-2 bg-gradient-to-r from-indigo-600 via-violet-500 to-indigo-400" />
+          <div className="h-2 bg-gradient-to-r from-[#2563FF] via-[#1B3DAB] to-[#6590FF]" />
 
           <div className="p-6 sm:p-10">
-            <div className="mb-6 inline-flex rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
+            <div className="mb-6 inline-flex rounded-full bg-[#EEF3FF] px-3 py-1.5 text-xs font-semibold text-[#1A4AD6]">
               PESQUISA DE EXPERIÊNCIA
             </div>
 
@@ -471,10 +472,10 @@ export default function PublicSurveyPage() {
               {form?.questions.map((question, index) => (
                 <section
                   key={question.id}
-                  className="rounded-2xl border border-slate-100 bg-slate-50/70 p-5 sm:p-6"
+                  className="rounded-2xl border border-slate-100 bg-[#F6F7F9]/70 p-5 sm:p-6"
                 >
                   <div className="flex items-start gap-3">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-xs font-bold text-indigo-700">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#DDE7FF] text-xs font-bold text-[#1A4AD6]">
                       {index + 1}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -499,7 +500,7 @@ export default function PublicSurveyPage() {
                 </label>
                 <input
                   type="email"
-                  className="mt-3 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
+                  className="mt-3 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-[#2563FF] focus:ring-4 focus:ring-[#2563FF]/10"
                   placeholder="seu@email.com"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
@@ -518,7 +519,7 @@ export default function PublicSurveyPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-4 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563FF] px-6 py-4 text-sm font-semibold text-white shadow-lg shadow-[#BFD1FF] transition hover:bg-[#1A4AD6] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submitting ? "Enviando respostas..." : "Enviar minhas respostas"}
                 {!submitting && <span>→</span>}
@@ -538,4 +539,5 @@ export default function PublicSurveyPage() {
     </main>
   );
 }
+
 

@@ -1,25 +1,139 @@
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap");
+
+:root {
+  --alynt-blue: #2563FF;
+  --alynt-blue-hover: #1A4AD6;
+  --alynt-blue-active: #1B3DAB;
+  --alynt-graphite: #111318;
+  --alynt-background: #F6F7F9;
+  --alynt-surface: #FFFFFF;
+  --alynt-border: #E3E6EC;
+  --alynt-text: #111318;
+  --alynt-text-secondary: #5B6275;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
-* { box-sizing: border-box; }
-body { margin: 0; background: #f6f7fb; color: #172033; font-family: Arial, Helvetica, sans-serif; }
-button, select { font: inherit; }
-.sidebar-link { display:flex; align-items:center; gap:12px; width:100%; padding:11px 13px; border-radius:10px; color:#aeb8ca; font-size:13px; text-align:left; transition:.15s; }
-.sidebar-link:hover, .sidebar-link.active { background:#202c43; color:#fff; }
-.panel { background:#fff; border:1px solid #e9edf4; border-radius:14px; }
-.field { display:block; width:100%; min-height:40px; border:1px solid #dce2ec; border-radius:9px; background:#fff; padding:9px 11px; color:#172033; font-size:12px; outline:none; }
-.field:focus { border-color:#818cf8; box-shadow:0 0 0 3px rgb(99 102 241 / 12%); }
-.field:disabled { background:#f8fafc; color:#94a3b8; }
-.button-primary,.button-secondary { display:inline-flex; min-height:38px; align-items:center; justify-content:center; gap:8px; border-radius:9px; padding:8px 13px; font-size:12px; font-weight:600; transition:.15s; }
-.button-primary { border:1px solid #4f46e5; background:#4f46e5; color:#fff; }
-.button-primary:hover { background:#4338ca; }
-.button-primary:disabled,.button-secondary:disabled { cursor:not-allowed; opacity:.5; }
-.button-secondary { border:1px solid #dce2ec; background:#fff; color:#475569; }
-.button-secondary:hover { background:#f8fafc; }
-.muted { color:#8490a4; }
+* {
+  box-sizing: border-box;
+}
 
+html, body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--alynt-background);
+  color: var(--alynt-text);
+  font-family: "Geist", "Inter", Arial, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+.sidebar-link {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  border-radius: 9px;
+  padding: 10px 12px;
+  color: #A7ADBA;
+  font-size: 13px;
+  text-align: left;
+  transition: background .15s ease, color .15s ease;
+}
+
+.sidebar-link:hover {
+  background: #1B1F28;
+  color: #FFFFFF;
+}
+
+.sidebar-link.active {
+  background: #1B3DAB;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.panel {
+  background: var(--alynt-surface);
+  border: 1px solid var(--alynt-border);
+  border-radius: 14px;
+}
+
+.field {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #DDE1E8;
+  border-radius: 9px;
+  background: #FFFFFF;
+  padding: 9px 11px;
+  color: var(--alynt-text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.field:focus {
+  border-color: var(--alynt-blue);
+  box-shadow: 0 0 0 3px rgb(37 99 255 / 12%);
+}
+
+.field:disabled {
+  background: #F6F7F9;
+  color: #8B93A7;
+  cursor: not-allowed;
+}
+
+.button-primary, .button-secondary {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background .15s ease, border-color .15s ease;
+}
+
+.button-primary {
+  border: 1px solid var(--alynt-blue);
+  background: var(--alynt-blue);
+  color: #FFFFFF;
+}
+
+.button-primary:hover {
+  background: var(--alynt-blue-hover);
+  border-color: var(--alynt-blue-hover);
+}
+
+.button-primary:disabled, .button-secondary:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.button-secondary {
+  border: 1px solid var(--alynt-border);
+  background: #FFFFFF;
+  color: var(--alynt-text-secondary);
+}
+
+.button-secondary:hover {
+  background: #F6F7F9;
+}
+
+.muted {
+  color: var(--alynt-text-secondary);
+}
 /* Relatorio executivo: exibido somente na impressao */
 .cx-report-print {
   display: none;
@@ -272,3 +386,4 @@ button, select { font: inherit; }
     page-break-after: avoid !important;
   }
 }
+

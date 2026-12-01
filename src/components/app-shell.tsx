@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import {
   Activity, BarChart3, Building2, ChevronDown, CircleHelp, ClipboardList,
   FileText, LayoutDashboard, Link2, LogOut, Menu, MessageSquareText,
@@ -91,15 +92,22 @@ export default function AppShell({ children }: { children: (state: { company: Co
   }
 
   if (sessionError) return <div className="grid min-h-screen place-items-center p-6"><div className="panel max-w-md p-7 text-center"><h1 className="text-lg font-bold">Não foi possível validar sua sessão</h1><p className="mt-2 text-sm text-slate-500">Verifique a conexão e tente novamente.</p><button onClick={() => window.location.reload()} className="mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Tentar novamente</button></div></div>;
-  if (!session) return <div className="grid min-h-screen place-items-center"><div className="flex items-center gap-3 text-sm text-slate-500"><span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500"/> Validando acesso seguro…</div></div>;
+  if (!session) return <div className="grid min-h-screen place-items-center"><div className="flex items-center gap-3 text-sm text-slate-500"><span className="h-2 w-2 animate-pulse rounded-full bg-[#2563FF]"/> Validando acesso seguro…</div></div>;
   if (!session.canViewConsolidated && visibleCompanies.length === 0) return <div className="grid min-h-screen place-items-center p-6"><div className="panel max-w-md p-7 text-center"><h1 className="text-lg font-bold">Empresa sem configuração de acesso</h1><p className="mt-2 text-sm text-slate-500">Solicite à administração a revisão da empresa vinculada à sua conta.</p></div></div>;
   const displayName = session.user.name?.trim() || session.user.email;
 
   function Sidebar() {
-    return <aside className="flex h-full w-[250px] flex-col bg-[#111b2e] px-4 py-5 text-white">
-      <div className="mb-8 flex items-center gap-3 px-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500"><Activity size={21}/></div>
-        <div><div className="text-[15px] font-bold tracking-tight">CX <span className="text-indigo-300">HUB</span></div><div className="text-[10px] tracking-[.18em] text-slate-400">CUSTOMER EXPERIENCE</div></div>
+    return <aside className="flex h-full w-[250px] flex-col bg-[#111318] px-4 py-5 text-white">
+      <div className="mb-8 flex flex-col gap-2 px-2">
+        <Image
+          src="/brand/logo-horizontal-white.svg"
+          alt="ALYNT"
+          width={148}
+          height={42}
+          priority
+          className="h-auto w-[148px]"
+        />
+        <span className="text-[9px] tracking-[.16em] text-slate-400">CUSTOMER INTELLIGENCE</span>
       </div>
       <div className="mb-3 px-2 text-[10px] font-semibold tracking-[.16em] text-slate-500">MENU PRINCIPAL</div>
       <nav className="flex-1 space-y-1">
@@ -113,12 +121,12 @@ export default function AppShell({ children }: { children: (state: { company: Co
       <div className="mt-5 rounded-xl border border-slate-700 bg-slate-800/60 p-3">
         <div className="flex items-center gap-2 text-xs font-semibold"><CircleHelp size={15}/> Precisa de ajuda?</div>
         <p className="mt-1 text-[11px] leading-5 text-slate-400">Acesse o guia de uso da plataforma.</p>
-        <button className="mt-2 text-[11px] font-semibold text-indigo-300">Ver documentação →</button>
+        <button className="mt-2 text-[11px] font-semibold text-[#94B2FF]">Ver documentação →</button>
       </div>
       <div className="mt-5 flex items-center gap-3 border-t border-slate-700 pt-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-500 text-xs font-bold">{initials(displayName)}</div>
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563FF] text-xs font-bold">{initials(displayName)}</div>
         <div className="min-w-0 flex-1"><div className="truncate text-xs font-semibold">{displayName}</div><div className="text-[10px] text-slate-400">{activeCompany === "all" ? "Acesso consolidado" : roleLabel[selectedMembership?.role ?? "VIEWER"]}</div></div>
-        <button onClick={logout} disabled={loggingOut} aria-label="Sair" title="Sair" className="rounded-md p-2 text-slate-400 hover:bg-slate-700 hover:text-white disabled:opacity-50"><LogOut size={15}/></button>
+        <button onClick={logout} disabled={loggingOut} aria-label="Sair" title="Sair" className="rounded-md p-2 text-slate-400 hover:bg-[#262A33] hover:text-white disabled:opacity-50"><LogOut size={15}/></button>
       </div>
     </aside>;
   }
@@ -150,8 +158,9 @@ export default function AppShell({ children }: { children: (state: { company: Co
           companyName,
           companies: visibleCompanies,
         })}
-        <footer className="mt-10 border-t border-slate-200 py-5 text-center text-[10px] text-slate-400">Customer Experience Hub · MVP demonstrativo · 2026</footer>
+        <footer className="mt-10 border-t border-slate-200 py-5 text-center text-[10px] text-slate-400">ALYNT · Customer Intelligence Platform</footer>
       </main>
     </div>
   </div>;
 }
+
