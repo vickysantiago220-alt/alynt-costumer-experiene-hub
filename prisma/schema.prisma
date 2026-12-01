@@ -154,6 +154,7 @@ model Company {
   responseIdentities      ResponseSourceIdentity[]
   responseReconciliations ResponseReconciliation[]
   actionPlans             ActionPlan[]
+  actionPlanEvidence      ActionPlanEvidence[]
   actionTasks             ActionTask[]
   actionEvents            ActionEvent[]
 
@@ -507,6 +508,7 @@ model Response {
   formSource                  SurveyFormSource?        @relation(fields: [formSourceId, companyId, formId, integrationId], references: [id, companyId, formId, integrationId], onDelete: Restrict)
   answers                     ResponseAnswer[]
   actionPlans                 ActionPlan[]
+  actionPlanEvidence          ActionPlanEvidence[]
   sourceIdentities            ResponseSourceIdentity[]
   reconciliations             ResponseReconciliation[]
 
@@ -578,6 +580,8 @@ model ResponseAnswer {
   question    Question     @relation(fields: [questionId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
   actionPlans ActionPlan[]
 
+  actionPlanEvidence ActionPlanEvidence[]
+
   @@unique([responseId, questionId])
   @@unique([id, companyId, responseId])
   @@index([responseId, companyId, surveyId, revisionId, cycleId])
@@ -610,12 +614,36 @@ model ActionPlan {
   tasks                ActionTask[]
   events               ActionEvent[]
 
+  evidence ActionPlanEvidence[]
+
   @@unique([id, companyId])
   @@index([companyId, status, priority, dueAt])
   @@index([responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId])
   @@index([responseId, companyId])
   @@index([feedbackAnswerId, companyId, responseId])
   @@index([assigneeMembershipId, companyId, status])
+}
+
+model ActionPlanEvidence {
+  id                 String   @id @default(cuid())
+  companyId          String
+  actionPlanId       String
+  responseId         String
+  responseSurveyId   String
+  responseRevisionId String
+  responseCycleId    String
+  responseAnswerId   String
+  createdAt          DateTime @default(now())
+
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  actionPlan     ActionPlan     @relation(fields: [actionPlanId, companyId], references: [id, companyId], onDelete: Restrict)
+  response       Response       @relation(fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  responseAnswer ResponseAnswer @relation(fields: [responseAnswerId, companyId, responseId], references: [id, companyId, responseId], onDelete: Restrict)
+
+  @@unique([actionPlanId, responseAnswerId])
+  @@index([companyId, actionPlanId])
+  @@index([responseId, companyId])
+  @@index([responseAnswerId, companyId, responseId])
 }
 
 model ActionTask {
