@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search, Target, CalendarDays, CheckCircle2, Clock3,
   AlertCircle, ChevronDown, ChevronUp, Plus, MessageSquare,
-  Send, Loader2
+  Send, Loader2, Sparkles, RefreshCw, AlertTriangle
 } from "lucide-react";
 
 type Person = {
@@ -52,6 +52,31 @@ type Plan = {
   feedbackAnswer?: { question: { text: string }; value: unknown } | null;
   tasks: Task[];
   events: EventItem[];
+};
+
+type DiagnosisOpportunity = {
+  key: string;
+  title: string;
+  description: string;
+  priority: "LOW" | "MEDIUM" | "HIGH";
+  responseCount: number;
+  answerCount: number;
+  responseIds: string[];
+  answerIds: string[];
+  evidence: string[];
+  recommendation: string;
+};
+
+type DiagnosisData = {
+  opportunities: DiagnosisOpportunity[];
+  analyzedResponses: number;
+  analyzedCycles: number;
+};
+
+const diagnosisPriority: Record<string, string> = {
+  HIGH: "Alta",
+  MEDIUM: "Média",
+  LOW: "Baixa",
 };
 
 const statusLabel: Record<string, string> = {
@@ -125,6 +150,52 @@ export default function ActionPlansWorkspace({
   const [taskAssignee, setTaskAssignee] = useState("");
 
   const [commentDraft, setCommentDraft] = useState("");
+  const [activeTab, setActiveTab] = useState<"plans" | "diagnosis">("plans");
+  const [diagnosis, setDiagnosis] = useState<DiagnosisData | null>(null);
+  const [diagnosisLoading, setDiagnosisLoading] = useState(false);
+  const [diagnosisError, setDiagnosisError] = useState("");
+  const [diagnosisEnvironment, setDiagnosisEnvironment] =
+    useState<"PRODUCTION" | "TEST">("PRODUCTION");
+
+  const [selectedOpportunity, setSelectedOpportunity] =
+    useState<DiagnosisOpportunity | null>(null);
+  const [approvalTitle, setApprovalTitle] = useState("");
+  const [approvalDescription, setApprovalDescription] = useState("");
+  const [approvalPriority, setApprovalPriority] =
+    useState<"LOW" | "MEDIUM" | "HIGH">("MEDIUM");
+  const [approvalDueAt, setApprovalDueAt] = useState("");
+  const [approvalAssignee, setApprovalAssignee] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
+
+  const loadDiagnosis = useCallback(async () => {
+    if (!companyId) return;
+
+    setDiagnosisLoading(true);
+    setDiagnosisError("");
+    setDiagnosis(null);
+
+    try {
+      const response = await fetch(
+        `/api/action-plans/diagnosis?companyId=${encodeURIComponent(companyId)}&environment=${diagnosisEnvironment}`,
+        { cache: "no-store" }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Não foi possível analisar as respostas.");
+      }
+
+      setDiagnosis(data);
+    } catch (err) {
+      setDiagnosisError(
+        err instanceof Error ? err.message : "Erro ao carregar o diagnóstico."
+      );
+    } finally {
+      setDiagnosisLoading(false);
+    }
+  }, [companyId, diagnosisEnvironment]);
 
   const loadPlans = useCallback(async (showLoading = true) => {
     if (!companyId) return;
@@ -153,6 +224,8 @@ export default function ActionPlansWorkspace({
   useEffect(() => {
     setPlans([]);
     setMembers([]);
+    setDiagnosis(null);
+    setDiagnosisError("");
     setExpanded(null);
     setNotice("");
 
@@ -170,6 +243,12 @@ export default function ActionPlansWorkspace({
       })
       .catch(() => setMembers([]));
   }, [companyId, loadPlans]);
+
+  useEffect(() => {
+    if (activeTab === "diagnosis" && companyId) {
+      void loadDiagnosis();
+    }
+  }, [activeTab, companyId, loadDiagnosis]);
 
   const filtered = useMemo(() => plans.filter(plan => {
     const matchesStatus = statusFilter === "ALL" || plan.status === statusFilter;
@@ -303,6 +382,70 @@ export default function ActionPlansWorkspace({
     }
   }
 
+  function openOpportunityReview(opportunity: DiagnosisOpportunity) {
+    setSelectedOpportunity(opportunity);
+    setApprovalTitle(opportunity.title);
+    setApprovalDescription(
+      `${opportunity.description}\n\nAção sugerida: ${opportunity.recommendation}`
+    );
+    setApprovalPriority(opportunity.priority);
+    setApprovalDueAt("");
+    setApprovalAssignee("");
+    setApprovalError("");
+  }
+
+  async function approveOpportunity(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!companyId || !selectedOpportunity || !approvalTitle.trim()) return;
+
+    setApprovalBusy(true);
+    setApprovalError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(
+        `/api/action-plans/diagnosis/approve?companyId=${encodeURIComponent(companyId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            opportunityKey: selectedOpportunity.key,
+            environment: diagnosisEnvironment,
+            title: approvalTitle.trim(),
+            description: approvalDescription.trim() || undefined,
+            priority: approvalPriority,
+            dueAt: approvalDueAt
+              ? new Date(`${approvalDueAt}T12:00:00`).toISOString()
+              : undefined,
+            assigneeMembershipId: approvalAssignee || undefined,
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(await readError(response));
+      }
+
+      setSelectedOpportunity(null);
+      setNotice("Plano de ação criado com sucesso a partir do diagnóstico.");
+      setActiveTab("plans");
+
+      await Promise.all([
+        loadPlans(false),
+        loadDiagnosis(),
+      ]);
+    } catch (err) {
+      setApprovalError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível criar o plano de ação."
+      );
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
+
   if (!companyId) {
     return (
       <section className="panel mx-auto max-w-2xl p-8 text-center">
@@ -326,6 +469,34 @@ export default function ActionPlansWorkspace({
         </p>
       </div>
 
+      <div className="mb-5 flex flex-wrap gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab("plans")}
+          className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            activeTab === "plans"
+              ? "border-blue-600 text-blue-700"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          Planos existentes
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("diagnosis")}
+          className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            activeTab === "diagnosis"
+              ? "border-blue-600 text-blue-700"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <Sparkles size={15} />
+          Diagnóstico de experiência
+        </button>
+      </div>
+
+      {activeTab === "plans" ? (
+        <>
       <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="panel p-4">
           <p className="text-xs text-slate-500">Total de planos</p>
@@ -668,6 +839,399 @@ export default function ActionPlansWorkspace({
           </div>
         )}
       </section>
+        </>
+      ) : (
+        <section className="space-y-5">
+          <div className="panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="text-blue-600" size={19} />
+                <h2 className="text-base font-bold text-slate-900">
+                  Diagnóstico da experiência
+                </h2>
+              </div>
+              <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-500">
+                Identifique padrões de insatisfação nas respostas das pesquisas
+                de {diagnosisEnvironment === "PRODUCTION" ? "produção" : "homologação"} e encontre oportunidades de melhoria para {companyName}.
+              </p>
+              <p className="mt-2 text-[11px] text-slate-400">
+                Análise baseada nas respostas registradas. As recomendações são
+                sugestões e não criam planos automaticamente.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="diagnosis-environment" className="text-xs font-medium text-slate-600">
+                Ambiente
+              </label>
+              <select
+                id="diagnosis-environment"
+                value={diagnosisEnvironment}
+                onChange={event => {
+                  setDiagnosisEnvironment(event.target.value as "PRODUCTION" | "TEST");
+                }}
+                disabled={diagnosisLoading}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500 disabled:opacity-50"
+              >
+                <option value="PRODUCTION">Produção</option>
+                <option value="TEST">Homologação</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadDiagnosis()}
+              disabled={diagnosisLoading}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={diagnosisLoading ? "animate-spin" : ""} />
+              Atualizar análise
+            </button>
+          </div>
+
+          {diagnosisError && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              <span>{diagnosisError}</span>
+            </div>
+          )}
+
+          {diagnosisLoading && !diagnosis ? (
+            <div className="panel p-10 text-center">
+              <RefreshCw className="mx-auto animate-spin text-blue-600" size={24} />
+              <p className="mt-3 text-sm font-semibold text-slate-700">
+                Analisando respostas...
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Estamos identificando padrões e oportunidades de melhoria.
+              </p>
+            </div>
+          ) : diagnosis && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="panel p-4">
+                  <p className="text-xs text-slate-500">Respostas analisadas</p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {diagnosis.analyzedResponses}
+                  </p>
+                </div>
+                <div className="panel p-4">
+                  <p className="text-xs text-slate-500">Ciclos de {diagnosisEnvironment === "PRODUCTION" ? "produção" : "homologação"}</p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {diagnosis.analyzedCycles}
+                  </p>
+                </div>
+                <div className="panel p-4">
+                  <p className="text-xs text-slate-500">Oportunidades identificadas</p>
+                  <p className="mt-1 text-2xl font-bold text-blue-700">
+                    {diagnosis.opportunities.length}
+                  </p>
+                </div>
+              </div>
+
+              {diagnosis.opportunities.length === 0 ? (
+                <div className="panel p-10 text-center">
+                  <CheckCircle2 className="mx-auto text-emerald-500" size={30} />
+                  <h3 className="mt-3 text-sm font-bold text-slate-800">
+                    Nenhuma oportunidade identificada
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-lg text-xs leading-5 text-slate-500">
+                    Ainda não encontramos sinais de insatisfação nos critérios
+                    analisados. Isso não significa necessariamente ausência de
+                    problemas: verifique se existem respostas de produção suficientes.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Oportunidades de melhoria
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Os temas estão ordenados pela quantidade de respostas relacionadas.
+                    </p>
+                  </div>
+
+                  {diagnosis.opportunities.map(opportunity => (
+                    <article
+                      key={opportunity.key}
+                      className="panel overflow-hidden"
+                    >
+                      <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-bold text-slate-900">
+                              {opportunity.title}
+                            </h4>
+                            <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${
+                              opportunity.priority === "HIGH"
+                                ? "bg-rose-50 text-rose-700"
+                                : opportunity.priority === "MEDIUM"
+                                  ? "bg-amber-50 text-amber-700"
+                                  : "bg-slate-100 text-slate-600"
+                            }`}>
+                              Prioridade {diagnosisPriority[opportunity.priority]}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-slate-500">
+                            {opportunity.description}
+                          </p>
+                        </div>
+                        <div className="grid shrink-0 grid-cols-2 gap-2">
+                          <div className="min-w-[88px] rounded-lg bg-blue-50 px-3 py-2 text-center">
+                            <p className="text-xl font-bold text-blue-700">
+                              {opportunity.responseCount}
+                            </p>
+                            <p className="text-[10px] text-blue-700">
+                              respostas únicas
+                            </p>
+                          </div>
+                          <div className="min-w-[88px] rounded-lg bg-violet-50 px-3 py-2 text-center">
+                            <p className="text-xl font-bold text-violet-700">
+                              {opportunity.answerCount}
+                            </p>
+                            <p className="text-[10px] text-violet-700">
+                              avaliações
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 border-t border-slate-100 bg-slate-50 p-4 lg:grid-cols-2">
+                        <div>
+                          <h5 className="text-xs font-bold text-slate-700">
+                            Evidências das respostas
+                          </h5>
+                          {opportunity.evidence.length ? (
+                            <ul className="mt-2 space-y-2">
+                              {opportunity.evidence.map((item, index) => (
+                                <li
+                                  key={`${opportunity.key}-${index}`}
+                                  className="rounded-lg border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600"
+                                >
+                                  “{item}”
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="mt-2 text-xs text-slate-500">
+                              Não há comentários textuais para exibir neste grupo.
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <h5 className="text-xs font-bold text-slate-700">
+                            Recomendação sugerida
+                          </h5>
+                          <div className="mt-2 rounded-lg border border-blue-100 bg-white p-3">
+                            <div className="flex items-start gap-2">
+                              <Sparkles className="mt-0.5 shrink-0 text-blue-600" size={15} />
+                              <p className="text-xs leading-5 text-slate-700">
+                                {opportunity.recommendation}
+                              </p>
+                            </div>
+                          </div>
+                          <p className="mt-3 text-[10px] leading-4 text-slate-400">
+                            Recomendação gerada por critérios de classificação
+                            e palavras-chave. Valide as evidências antes de
+                            transformar esta oportunidade em um plano de ação.
+                          </p>
+
+                          <button
+                            type="button"
+                            onClick={() => openOpportunityReview(opportunity)}
+                            className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700"
+                          >
+                            <Plus size={14} />
+                            Revisar e criar plano de ação
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {selectedOpportunity && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !approvalBusy) {
+              setSelectedOpportunity(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approval-modal-title"
+            className="my-8 w-full max-w-2xl rounded-2xl bg-white shadow-2xl"
+          >
+            <form onSubmit={event => void approveOpportunity(event)}>
+              <div className="border-b border-slate-100 p-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <div className="mb-2 inline-flex items-center gap-2 text-xs font-semibold text-blue-700">
+                      <Sparkles size={15} />
+                      REVISÃO DO DIAGNÓSTICO
+                    </div>
+                    <h2
+                      id="approval-modal-title"
+                      className="text-lg font-bold text-slate-900"
+                    >
+                      Criar plano de ação
+                    </h2>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      Revise as informações sugeridas antes de confirmar a criação.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={approvalBusy}
+                    onClick={() => setSelectedOpportunity(null)}
+                    className="rounded-lg px-3 py-2 text-sm text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                    aria-label="Fechar"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-[65vh] space-y-4 overflow-y-auto p-5">
+                <div className="rounded-lg border border-blue-100 bg-blue-50 p-3">
+                  <p className="text-xs font-semibold text-blue-800">
+                    Oportunidade identificada
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-slate-800">
+                    {selectedOpportunity.title}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {selectedOpportunity.responseCount} respostas relacionadas
+                    · {selectedOpportunity.answerCount} avaliações
+                  </p>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Título do plano
+                  </label>
+                  <input
+                    required
+                    maxLength={180}
+                    value={approvalTitle}
+                    onChange={event => setApprovalTitle(event.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Descrição e ação proposta
+                  </label>
+                  <textarea
+                    rows={5}
+                    maxLength={5000}
+                    value={approvalDescription}
+                    onChange={event => setApprovalDescription(event.target.value)}
+                    className="w-full rounded-lg border border-slate-200 p-3 text-xs leading-5 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Prioridade
+                    </label>
+                    <select
+                      value={approvalPriority}
+                      onChange={event =>
+                        setApprovalPriority(
+                          event.target.value as "LOW" | "MEDIUM" | "HIGH"
+                        )
+                      }
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                    >
+                      <option value="LOW">Baixa</option>
+                      <option value="MEDIUM">Média</option>
+                      <option value="HIGH">Alta</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Prazo
+                    </label>
+                    <input
+                      type="date"
+                      value={approvalDueAt}
+                      onChange={event => setApprovalDueAt(event.target.value)}
+                      className="h-10 w-full rounded-lg border border-slate-200 px-3 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Responsável
+                  </label>
+                  <select
+                    value={approvalAssignee}
+                    onChange={event => setApprovalAssignee(event.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                  >
+                    <option value="">Sem responsável</option>
+                    {members.map(member => (
+                      <option key={member.id} value={member.id}>
+                        {member.user.name || member.user.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {approvalError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                    {approvalError}
+                  </div>
+                )}
+
+                <p className="text-[11px] leading-5 text-slate-400">
+                  A criação será confirmada somente após sua aprovação.
+                  As evidências serão revalidadas pelo servidor.
+                </p>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-100 p-5 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={approvalBusy}
+                  onClick={() => setSelectedOpportunity(null)}
+                  className="h-10 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={approvalBusy || !approvalTitle.trim()}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {approvalBusy ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <CheckCircle2 size={14} />
+                  )}
+                  {approvalBusy ? "Criando plano..." : "Confirmar criação"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </>
   );
 }
