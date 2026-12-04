@@ -86,6 +86,29 @@ export default function PublicSurveyPage() {
       : [];
   }
 
+  function getVisibleQuestions(questions: Question[]) {
+    if (form?.surveyName !== "Customer Experience Report 2026") {
+      return questions;
+    }
+
+    const seen = new Set<string>();
+
+    return questions.filter((question) => {
+      const normalizedText = question.text
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLocaleLowerCase();
+
+      if (seen.has(normalizedText)) {
+        return false;
+      }
+
+      seen.add(normalizedText);
+      return true;
+    });
+  }
+
+  const visibleQuestions = getVisibleQuestions(form?.questions ?? []);
   function renderQuestion(question: Question) {
     const value = answers[question.id];
     const fieldClass =
@@ -299,7 +322,7 @@ export default function PublicSurveyPage() {
 
     setError("");
 
-    const missingRequired = form.questions.find((question) => {
+    const missingRequired = visibleQuestions.find((question) => {
       if (!question.required) return false;
 
       const value = answers[question.id];
@@ -318,7 +341,7 @@ export default function PublicSurveyPage() {
     setSubmitting(true);
 
     try {
-      const normalizedAnswers = form.questions
+      const normalizedAnswers = visibleQuestions
         .filter((question) => {
           const value = answers[question.id];
 
@@ -469,7 +492,7 @@ export default function PublicSurveyPage() {
             <div className="my-8 border-t border-slate-100" />
 
             <form onSubmit={handleSubmit} className="space-y-7">
-              {form?.questions.map((question, index) => (
+              {visibleQuestions.map((question, index) => (
                 <section
                   key={question.id}
                   className="rounded-2xl border border-slate-100 bg-[#F6F7F9]/70 p-5 sm:p-6"
