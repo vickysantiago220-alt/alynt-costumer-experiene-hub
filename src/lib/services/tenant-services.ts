@@ -20,39 +20,106 @@ class ForbiddenError extends Error {
 const scoped = (context: TenantContext) => ({ companyId: context.companyId });
 
 function snapshotFor(data: ReturnType<typeof surveyDraftSchema.parse>): Prisma.InputJsonValue {
+  const sections = (data.sections ?? []).map((section, index) => ({
+    title: section.title,
+    description: section.description ?? null,
+    position: index + 1,
+    questions: section.questions.map((question, questionIndex) => ({
+      ...questionSnapshot(question),
+      position: questionIndex + 1,
+    })),
+  }));
+  const questions = data.sections?.length
+    ? sections.flatMap((section) => section.questions)
+    : data.questions.map((question, index) => ({ ...questionSnapshot(question), position: index + 1 }));
+
   return {
     type: data.type,
+    targetAudience: data.targetAudience,
     title: data.name,
     description: data.description ?? null,
-    questions: data.questions.map((question) => ({
-      text: question.text,
-      type: question.type,
-      required: question.required,
-      minValue: question.minValue ?? null,
-      maxValue: question.maxValue ?? null,
-      options: question.options ?? null,
-    })),
+    sections,
+    questions,
   };
 }
 
-function questionRows(
+function questionSnapshot(question: ReturnType<typeof surveyDraftSchema.parse>["questions"][number]) {
+  return {
+    text: question.text,
+    type: question.type,
+    audience: question.audience,
+    required: question.required,
+    instructions: question.instructions ?? null,
+    minValue: question.minValue ?? null,
+    maxValue: question.maxValue ?? null,
+    minSelections: question.minSelections ?? null,
+    maxSelections: question.maxSelections ?? null,
+    options: question.options ?? null,
+    settings: question.settings ?? null,
+  };
+}
+
+function questionRow(
   companyId: string,
   surveyId: string,
   revisionId: string,
-  questions: ReturnType<typeof surveyDraftSchema.parse>["questions"],
-): Prisma.QuestionCreateManyInput[] {
-  return questions.map((question, index) => ({
+  question: ReturnType<typeof surveyDraftSchema.parse>["questions"][number],
+  position: number,
+  sectionId: string | null,
+): Prisma.QuestionCreateManyInput {
+  return {
     companyId,
     surveyId,
     revisionId,
+    sectionId,
     text: question.text,
     type: question.type,
+    audience: question.audience,
     required: question.required,
-    position: index + 1,
+    instructions: question.instructions ?? null,
+    position,
     minValue: question.type === "NPS" ? 0 : question.minValue ?? (question.type === "CSAT" || question.type === "CES" ? 1 : null),
     maxValue: question.type === "NPS" ? 10 : question.maxValue ?? (question.type === "CSAT" || question.type === "CES" ? 5 : null),
+    minSelections: question.minSelections ?? null,
+    maxSelections: question.maxSelections ?? null,
     options: question.options ? question.options as Prisma.InputJsonArray : Prisma.DbNull,
-  }));
+    settings: question.settings ? question.settings as Prisma.InputJsonValue : Prisma.DbNull,
+  };
+}
+
+async function persistDraftStructure(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  surveyId: string,
+  revisionId: string,
+  data: ReturnType<typeof surveyDraftSchema.parse>,
+) {
+  const rows: Prisma.QuestionCreateManyInput[] = [];
+  let position = 0;
+  for (const [sectionIndex, section] of (data.sections ?? []).entries()) {
+    const savedSection = await tx.surveySection.create({
+      data: {
+        companyId,
+        surveyId,
+        revisionId,
+        title: section.title,
+        description: section.description ?? null,
+        position: sectionIndex + 1,
+      },
+      select: { id: true },
+    });
+    for (const question of section.questions) {
+      position += 1;
+      rows.push(questionRow(companyId, surveyId, revisionId, question, position, savedSection.id));
+    }
+  }
+  if (!data.sections?.length) {
+    for (const question of data.questions) {
+      position += 1;
+      rows.push(questionRow(companyId, surveyId, revisionId, question, position, null));
+    }
+  }
+  if (rows.length) await tx.question.createMany({ data: rows });
 }
 
 export class ClientService {
@@ -120,6 +187,7 @@ export class SurveyService {
           surveyId: survey.id,
           version: 1,
           type: data.type,
+          targetAudience: data.targetAudience,
           status: "DRAFT",
           title: data.name,
           description: data.description ?? null,
@@ -127,10 +195,13 @@ export class SurveyService {
           publishedAt: null,
         },
       });
-      if (data.questions.length) await tx.question.createMany({ data: questionRows(context.companyId, survey.id, revision.id, data.questions) });
+      await persistDraftStructure(tx, context.companyId, survey.id, revision.id, data);
       return tx.survey.findFirstOrThrow({
         where: { id: survey.id, companyId: context.companyId },
-        include: { revisions: { where: { id: revision.id }, include: { questions: { orderBy: { position: "asc" } } } } },
+        include: { revisions: { where: { id: revision.id }, include: {
+          questions: { orderBy: { position: "asc" } },
+          sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } },
+        } } },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
@@ -141,7 +212,10 @@ export class SurveyService {
       where: { id: surveyId, ...scoped(context) },
       include: {
         company: { select: { id: true, name: true, slug: true } },
-        revisions: { orderBy: { version: "desc" }, include: { questions: { orderBy: { position: "asc" } } } },
+        revisions: { orderBy: { version: "desc" }, include: {
+          questions: { orderBy: { position: "asc" } },
+          sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } },
+        } },
         cycles: {
           where: { archivedAt: null },
           include: {
@@ -149,6 +223,19 @@ export class SurveyService {
             form: { select: { id: true, name: true, status: true, publicPublishedAt: true, publicRevokedAt: true, sources: { include: { integration: { select: { id: true, name: true, provider: true, status: true } } } } } },
           },
           orderBy: [{ startsAt: "desc" }, { createdAt: "desc" }],
+        },
+        forms: {
+          where: { cycleId: null },
+          select: {
+            id: true,
+            name: true,
+            clientId: true,
+            status: true,
+            publicPublishedAt: true,
+            publicRevokedAt: true,
+            client: { select: { id: true, name: true } },
+          },
+          orderBy: { createdAt: "desc" },
         },
       },
     });
@@ -162,7 +249,10 @@ export class SurveyService {
     return this.prisma.$transaction(async (tx) => {
       const survey = await tx.survey.findFirst({
         where: { id: surveyId, companyId: context.companyId },
-        include: { revisions: { orderBy: { version: "desc" }, include: { questions: { orderBy: { position: "asc" } } } } },
+        include: { revisions: { orderBy: { version: "desc" }, include: {
+          questions: { orderBy: { position: "asc" } },
+          sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } },
+        } } },
       });
       if (!survey || survey.archivedAt || survey.status === "ARCHIVED") throw new ServiceNotFoundError("Survey");
 
@@ -175,6 +265,7 @@ export class SurveyService {
             surveyId: survey.id,
             version,
             type: data.type,
+            targetAudience: data.targetAudience,
             status: "DRAFT",
             title: data.name,
             description: data.description ?? null,
@@ -185,10 +276,11 @@ export class SurveyService {
         draftId = createdDraft.id;
       }
       await tx.question.deleteMany({ where: { companyId: context.companyId, surveyId: survey.id, revisionId: draftId } });
-      if (data.questions.length) await tx.question.createMany({ data: questionRows(context.companyId, survey.id, draftId, data.questions) });
+      await tx.surveySection.deleteMany({ where: { companyId: context.companyId, surveyId: survey.id, revisionId: draftId } });
+      await persistDraftStructure(tx, context.companyId, survey.id, draftId, data);
       await tx.surveyRevision.update({
         where: { id: draftId },
-        data: { type: data.type, title: data.name, description: data.description ?? null, snapshot: snapshotFor(data) },
+        data: { type: data.type, targetAudience: data.targetAudience, title: data.name, description: data.description ?? null, snapshot: snapshotFor(data) },
       });
       await tx.survey.update({
         where: { id: survey.id },
@@ -196,7 +288,10 @@ export class SurveyService {
       });
       return tx.survey.findFirstOrThrow({
         where: { id: survey.id, companyId: context.companyId },
-        include: { revisions: { where: { id: draftId }, include: { questions: { orderBy: { position: "asc" } } } } },
+        include: { revisions: { where: { id: draftId }, include: {
+          questions: { orderBy: { position: "asc" } },
+          sections: { orderBy: { position: "asc" }, include: { questions: { orderBy: { position: "asc" } } } },
+        } } },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
@@ -215,8 +310,45 @@ export class SurveyService {
       if (revision.type !== "CUSTOM" && !revision.questions.some((question) => question.type === revision.type)) {
         throw new ServiceConflictError(`A revisão precisa conter uma pergunta do tipo ${revision.type}.`);
       }
+      if (revision.targetAudience === "BOTH" && (
+        !revision.questions.some((question) => question.audience === "BOTH" || question.audience === "CONSULTORIA") ||
+        !revision.questions.some((question) => question.audience === "BOTH" || question.audience === "CLIENTE")
+      )) {
+        throw new ServiceConflictError("Inclua ao menos uma pergunta para consultoria e uma para clientes antes de publicar.");
+      }
+      if (revision.targetAudience && revision.targetAudience !== "BOTH" &&
+        !revision.questions.some((question) => question.audience === "BOTH" || question.audience === revision.targetAudience)
+      ) {
+        throw new ServiceConflictError("Inclua ao menos uma pergunta destinada ao público participante antes de publicar.");
+      }
       await tx.surveyRevision.update({ where: { id: revision.id }, data: { status: "PUBLISHED", publishedAt: new Date() } });
-      return tx.survey.update({ where: { id: survey.id }, data: { status: "ACTIVE" } });
+      const publishedSurvey = await tx.survey.update({ where: { id: survey.id }, data: { status: "ACTIVE" } });
+      if (revision.type !== "NPS") {
+        const directForm = await tx.surveyForm.findFirst({
+          where: {
+            companyId: context.companyId,
+            surveyId: survey.id,
+            revisionId: revision.id,
+            cycleId: null,
+            clientId: null,
+          },
+          select: { id: true },
+        });
+        if (!directForm) {
+          await tx.surveyForm.create({
+            data: {
+              companyId: context.companyId,
+              surveyId: survey.id,
+              revisionId: revision.id,
+              cycleId: null,
+              clientId: null,
+              name: revision.title,
+              status: "DRAFT",
+            },
+          });
+        }
+      }
+      return publishedSurvey;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
@@ -262,6 +394,7 @@ export class SurveyService {
 
       // As perguntas pertencem às revisões em rascunho; removemos primeiro os registros dependentes.
       await tx.question.deleteMany({ where: { companyId: context.companyId, surveyId } });
+      await tx.surveySection.deleteMany({ where: { companyId: context.companyId, surveyId } });
       await tx.surveyRevision.deleteMany({ where: { companyId: context.companyId, surveyId } });
       await tx.survey.delete({ where: { id: survey.id } });
 
@@ -295,6 +428,9 @@ export class CycleService {
       if (!survey) throw new ServiceConflictError("Publique uma revisão da pesquisa antes de criar ciclos.");
       const revision = survey.revisions[0];
       if (!revision) throw new ServiceConflictError("A pesquisa não possui revisão publicada.");
+      if (revision.type !== "NPS") {
+        throw new ServiceConflictError("Somente pesquisas NPS podem utilizar ciclos. Pesquisas não NPS usam publicação direta.");
+      }
       const startsAt = data.startsAt ?? null;
       const endsAt = data.endsAt ?? null;
       const cycle = await tx.surveyCycle.create({

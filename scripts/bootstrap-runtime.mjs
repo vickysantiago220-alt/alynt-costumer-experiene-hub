@@ -1,9 +1,10 @@
 import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 
 const BOOTSTRAP_URL = "postgresql://postgres@localhost:5432/customer_experience_hub?schema=public";
 
 /** Build an authenticated URL in memory for the same fixed target used by scripts/local.ps1. */
-export function createAuthenticatedPrisma(password, PrismaClientClass = PrismaClient) {
+export function createAuthenticatedPrisma(password, PrismaClientClass = PrismaClient, PrismaPgClass = PrismaPg) {
   if (typeof password !== "string" || password.length === 0) {
     const error = new Error("database_password_required");
     error.code = "database_password_required";
@@ -11,7 +12,10 @@ export function createAuthenticatedPrisma(password, PrismaClientClass = PrismaCl
   }
   const url = new URL(BOOTSTRAP_URL);
   url.password = password;
-  return new PrismaClientClass({ datasources: { db: { url: url.toString() } }, log: [] });
+  return new PrismaClientClass({
+    adapter: new PrismaPgClass({ connectionString: url.toString(), max: 5, connectionTimeoutMillis: 5000 }),
+    log: [],
+  });
 }
 
 /** Return only fixed, non-sensitive codes. Never include the underlying exception message. */

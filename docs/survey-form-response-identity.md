@@ -1,5 +1,11 @@
 # Survey forms, sources, and response identity
 
+## Respondent audience and question segmentation
+
+`SurveyRevision.targetAudience` and `Question.audience` are part of the immutable revision snapshot. A `BOTH` revision requires respondents to identify as `CONSULTORIA` or `CLIENTE`; public form reads return no questions until that selection is made, and subsequent reads expose only shared questions and questions for the selected audience. Public submissions are validated against that same filtered question set inside the response transaction.
+
+`Response.respondentAudience` records the selected public audience. Existing revisions keep a null target audience and existing responses keep a null respondent audience, preserving the prior NPS/public form flow. Migration `20261217120000_survey_audience_segmentation` adds these fields without rewriting historical records. Administrative response reports are tenant-scoped and support audience/cycle filters plus CSV export.
+
 ## Logical form and provider sources
 
 `SurveyForm` is the one logical form for a cycle and stores the survey/revision snapshot scope. `SurveyFormSource` stores provider connections for that form. The database permits one `PRIMARY` Google Forms source and one `COMPLEMENTARY` Google Sheets source. A deferred database trigger requires a primary source when a complementary source exists. Google credentials remain on the existing encrypted `Integration` model; source configuration must contain provider settings only, never OAuth tokens or secrets.

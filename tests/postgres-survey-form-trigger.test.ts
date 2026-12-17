@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, Prisma } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { randomUUID } from "node:crypto";
 import { ResponseIdentityService } from "@/lib/services/response-identity-service";
 import type { TenantContext } from "@/lib/tenancy/context";
@@ -22,8 +23,8 @@ if (testUrl) {
 }
 
 const pgDescribe = isolated ? describe : describe.skip;
-const prisma = isolated
-  ? new PrismaClient({ datasources: { db: { url: testUrl } } })
+const prisma = isolated && testUrl
+  ? new PrismaClient({ adapter: new PrismaPg({ connectionString: testUrl, max: 5, connectionTimeoutMillis: 5000 }) })
   : null;
 
 type Fixture = {
@@ -47,7 +48,7 @@ const db = () => {
   return prisma;
 };
 
-pgDescribe("SurveyFormSource PostgreSQL invariants", () => {
+pgDescribe("survey response PostgreSQL invariants", () => {
   beforeAll(async () => {
     const result = await db().$queryRaw<Array<{ database_name: string; trigger_present: boolean }>>`
       SELECT current_database() AS database_name,
@@ -92,6 +93,8 @@ pgDescribe("SurveyFormSource PostgreSQL invariants", () => {
     const client = db();
     await client.responseReconciliation.deleteMany({ where: { companyId: fixture.companyId } });
     await client.responseSourceIdentity.deleteMany({ where: { companyId: fixture.companyId } });
+    await client.actionPlanEvidence.deleteMany({ where: { companyId: fixture.companyId } });
+    await client.actionPlan.deleteMany({ where: { companyId: fixture.companyId } });
     await client.responseAnswer.deleteMany({ where: { companyId: fixture.companyId } });
     await client.response.deleteMany({ where: { companyId: fixture.companyId } });
     await client.surveyFormSource.deleteMany({ where: { companyId: fixture.companyId } });
@@ -136,6 +139,260 @@ pgDescribe("SurveyFormSource PostgreSQL invariants", () => {
   it("enforces provider-role and one-form-per-cycle constraints", async () => {
     await expect(db().surveyFormSource.create({ data: { companyId: fixture.companyId, formId: fixture.formAId, integrationId: fixture.sheetsBIntegrationId, sourceType: "GOOGLE_SHEETS", sourceRole: "PRIMARY", externalResourceId: "invalid-role" } })).rejects.toBeDefined();
     await expect(db().surveyForm.create({ data: { companyId: fixture.companyId, surveyId: fixture.surveyId, revisionId: fixture.revisionId, cycleId: (await db().surveyForm.findUniqueOrThrow({ where: { id: fixture.formAId }, select: { cycleId: true } })).cycleId, name: "Duplicate form" } })).rejects.toBeDefined();
+  });
+
+  it("preserves cycle scope while allowing direct responses and their dependent records", async () => {
+    const client = db();
+    const suffix = randomUUID().replaceAll("-", "");
+    const directForm = await client.surveyForm.create({
+      data: { companyId: fixture.companyId, surveyId: fixture.surveyId, revisionId: fixture.revisionId, name: "Direct form" },
+    });
+    const directResponse = await client.response.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: fixture.revisionId,
+        formId: directForm.id,
+        publicSubmissionKey: `direct-submission-${suffix}`,
+        ingestionKey: `direct-response-${suffix}`,
+      },
+    });
+    expect(directResponse).toMatchObject({ cycleId: null, hasCycle: false });
+
+    const directAnswer = await client.responseAnswer.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: fixture.revisionId,
+        responseId: directResponse.id,
+        questionId: fixture.questionId,
+        value: "Direct answer",
+      },
+    });
+    expect(directAnswer).toMatchObject({ cycleId: null, hasCycle: false });
+
+    const directPlan = await client.actionPlan.create({
+      data: {
+        companyId: fixture.companyId,
+        responseId: directResponse.id,
+        responseSurveyId: fixture.surveyId,
+        responseRevisionId: fixture.revisionId,
+        title: "Direct response plan",
+      },
+    });
+    expect(directPlan).toMatchObject({ responseCycleId: null, hasCycle: false });
+
+    const directEvidence = await client.actionPlanEvidence.create({
+      data: {
+        companyId: fixture.companyId,
+        actionPlanId: directPlan.id,
+        responseId: directResponse.id,
+        responseSurveyId: fixture.surveyId,
+        responseRevisionId: fixture.revisionId,
+        responseAnswerId: directAnswer.id,
+      },
+    });
+    expect(directEvidence).toMatchObject({ responseCycleId: null, hasCycle: false });
+
+    await expect(client.response.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: fixture.revisionId,
+        formId: fixture.formAId,
+        publicSubmissionKey: `missing-cycle-submission-${suffix}`,
+        ingestionKey: `missing-cycle-${suffix}`,
+      },
+    })).rejects.toBeDefined();
+
+    const cycle = await client.surveyForm.findUniqueOrThrow({
+      where: { id: fixture.formAId },
+      select: { cycleId: true },
+    });
+    const cycleResponse = await client.response.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: fixture.revisionId,
+        formId: fixture.formAId,
+        cycleId: cycle.cycleId!,
+        publicSubmissionKey: `cycle-submission-${suffix}`,
+        ingestionKey: `cycle-response-${suffix}`,
+      },
+    });
+    expect(cycleResponse.hasCycle).toBe(true);
+
+    await expect(client.responseAnswer.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: fixture.revisionId,
+        responseId: cycleResponse.id,
+        questionId: fixture.questionId,
+        value: "Mismatched cycle answer",
+      },
+    })).rejects.toBeDefined();
+
+    await expect(client.actionPlan.create({
+      data: {
+        companyId: fixture.companyId,
+        responseId: cycleResponse.id,
+        responseSurveyId: fixture.surveyId,
+        responseRevisionId: fixture.revisionId,
+        title: "Missing cycle plan",
+      },
+    })).rejects.toBeDefined();
+
+    await expect(client.actionPlanEvidence.create({
+      data: {
+        companyId: fixture.companyId,
+        actionPlanId: directPlan.id,
+        responseId: directResponse.id,
+        responseSurveyId: fixture.surveyId,
+        responseRevisionId: fixture.revisionId,
+        responseCycleId: cycle.cycleId,
+        responseAnswerId: directAnswer.id,
+      },
+    })).rejects.toBeDefined();
+
+    let anotherSurveyId: string | undefined;
+    let anotherRevisionId: string | undefined;
+    let otherFormId: string | undefined;
+    try {
+      const anotherSurvey = await client.survey.create({ data: { companyId: fixture.companyId, name: "Other survey" } });
+      anotherSurveyId = anotherSurvey.id;
+      const anotherRevision = await client.surveyRevision.create({
+        data: { companyId: fixture.companyId, surveyId: anotherSurvey.id, version: 1, type: "CUSTOM", status: "PUBLISHED", title: "Other survey", snapshot: { questions: [] }, publishedAt: new Date() },
+      });
+      anotherRevisionId = anotherRevision.id;
+      const otherForm = await client.surveyForm.create({
+        data: { companyId: fixture.companyId, surveyId: anotherSurvey.id, revisionId: anotherRevision.id, name: "Other form" },
+      });
+      otherFormId = otherForm.id;
+
+      await expect(client.response.create({
+        data: {
+          companyId: fixture.companyId,
+          surveyId: anotherSurvey.id,
+          revisionId: fixture.revisionId,
+          formId: directForm.id,
+          publicSubmissionKey: `wrong-survey-submission-${suffix}`,
+          ingestionKey: `wrong-survey-${suffix}`,
+        },
+      })).rejects.toBeDefined();
+      await expect(client.response.create({
+        data: {
+          companyId: fixture.companyId,
+          surveyId: fixture.surveyId,
+          revisionId: anotherRevision.id,
+          formId: directForm.id,
+          publicSubmissionKey: `wrong-revision-submission-${suffix}`,
+          ingestionKey: `wrong-revision-${suffix}`,
+        },
+      })).rejects.toBeDefined();
+      await expect(client.response.create({
+        data: {
+          companyId: fixture.companyId,
+          surveyId: fixture.surveyId,
+          revisionId: fixture.revisionId,
+          formId: otherForm.id,
+          publicSubmissionKey: `wrong-form-scope-submission-${suffix}`,
+          ingestionKey: `wrong-form-scope-${suffix}`,
+        },
+      })).rejects.toBeDefined();
+    } finally {
+      if (otherFormId) await client.surveyForm.delete({ where: { id: otherFormId } });
+      if (anotherRevisionId) await client.surveyRevision.delete({ where: { id: anotherRevisionId } });
+      if (anotherSurveyId) await client.survey.delete({ where: { id: anotherSurveyId } });
+    }
+
+    const foreignCompany = await client.company.create({
+      data: { name: "Foreign response scope", slug: `cxhub-response-foreign-${suffix}` },
+    });
+    try {
+      const foreignSurvey = await client.survey.create({ data: { companyId: foreignCompany.id, name: "Foreign survey" } });
+      const foreignRevision = await client.surveyRevision.create({
+        data: { companyId: foreignCompany.id, surveyId: foreignSurvey.id, version: 1, type: "CUSTOM", status: "PUBLISHED", title: "Foreign survey", snapshot: { questions: [] }, publishedAt: new Date() },
+      });
+      const foreignForm = await client.surveyForm.create({
+        data: { companyId: foreignCompany.id, surveyId: foreignSurvey.id, revisionId: foreignRevision.id, name: "Foreign form" },
+      });
+      await expect(client.response.create({
+        data: {
+          companyId: fixture.companyId,
+          surveyId: fixture.surveyId,
+          revisionId: fixture.revisionId,
+          formId: foreignForm.id,
+          publicSubmissionKey: `foreign-form-submission-${suffix}`,
+          ingestionKey: `foreign-form-${suffix}`,
+        },
+      })).rejects.toBeDefined();
+    } finally {
+      await client.surveyForm.deleteMany({ where: { companyId: foreignCompany.id } });
+      await client.surveyRevision.deleteMany({ where: { companyId: foreignCompany.id } });
+      await client.survey.deleteMany({ where: { companyId: foreignCompany.id } });
+      await client.company.delete({ where: { id: foreignCompany.id } });
+    }
+  });
+
+  it("preserves NPS responses and answers through their cycle integration", async () => {
+    const client = db();
+    const suffix = randomUUID().replaceAll("-", "");
+    const revision = await client.surveyRevision.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        version: 2,
+        type: "NPS",
+        status: "PUBLISHED",
+        title: "NPS cycle test",
+        snapshot: { questions: [] },
+        publishedAt: new Date(),
+      },
+    });
+    const cycle = await client.surveyCycle.create({
+      data: { companyId: fixture.companyId, surveyId: fixture.surveyId, revisionId: revision.id, year: 2026, name: "NPS cycle", status: "OPEN" },
+    });
+    const question = await client.question.create({
+      data: { companyId: fixture.companyId, surveyId: fixture.surveyId, revisionId: revision.id, text: "Recommendation", type: "NPS", position: 1 },
+    });
+    const integration = await client.integration.create({
+      data: { companyId: fixture.companyId, provider: "GOOGLE_FORMS", name: "NPS Forms", externalFormId: `nps-forms-${suffix}`, status: "ACTIVE" },
+    });
+    await client.surveyCycleIntegration.create({
+      data: { companyId: fixture.companyId, cycleId: cycle.id, surveyId: fixture.surveyId, revisionId: revision.id, integrationId: integration.id },
+    });
+
+    const response = await client.response.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: revision.id,
+        cycleId: cycle.id,
+        integrationId: integration.id,
+        ingestionKey: `nps-cycle-${suffix}`,
+      },
+      include: { cycleIntegration: true },
+    });
+    expect(response).toMatchObject({
+      cycleId: cycle.id,
+      hasCycle: true,
+      integrationId: integration.id,
+      cycleIntegration: { cycleId: cycle.id, integrationId: integration.id },
+    });
+
+    const answer = await client.responseAnswer.create({
+      data: {
+        companyId: fixture.companyId,
+        surveyId: fixture.surveyId,
+        revisionId: revision.id,
+        cycleId: cycle.id,
+        responseId: response.id,
+        questionId: question.id,
+        value: 9,
+      },
+    });
+    expect(answer).toMatchObject({ cycleId: cycle.id, hasCycle: true, responseId: response.id, questionId: question.id, value: 9 });
   });
 
   it("rejects a source whose company differs from its logical form", async () => {

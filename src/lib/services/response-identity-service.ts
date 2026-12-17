@@ -95,7 +95,10 @@ export class ResponseIdentityService {
           });
           const source = form?.sources[0];
           if (!form || !source) throw new ServiceNotFoundError("Form source");
-          if (form.cycle.archivedAt || form.cycle.status !== "OPEN") throw new ServiceConflictError("Respostas só podem ser registradas em ciclos abertos.");
+          const cycleId = form.cycleId;
+          if (!cycleId || !form.cycle || form.cycle.archivedAt || form.cycle.status !== "OPEN") {
+            throw new ServiceConflictError("Fontes de integração só podem registrar respostas em ciclos abertos.");
+          }
           if (source.status !== "ACTIVE" || source.integration.status !== "ACTIVE" || source.integration.archivedAt) {
             throw new ServiceConflictError("A fonte não está ativa; nenhuma conexão Google foi simulada.");
           }
@@ -110,7 +113,8 @@ export class ResponseIdentityService {
             throw new ServiceConflictError("Sheets não pode declarar um responseId canônico do Forms sem reconciliação explícita.");
           }
 
-          const parsed = submissionFor(form, source, data);
+          const cycleForm = { ...form, cycleId };
+          const parsed = submissionFor(cycleForm, source, data);
           const previousIdentity = await tx.responseSourceIdentity.findFirst({
             where: { formSourceId: source.id, externalResponseId: data.sourceExternalResponseId },
             include: { response: { include: { answers: true } } },
@@ -154,7 +158,7 @@ export class ResponseIdentityService {
             companyId: context.companyId,
             surveyId: form.surveyId,
             revisionId: form.revisionId,
-            cycleId: form.cycleId,
+            cycleId,
             integrationId: source.integrationId,
             formId: form.id,
             formSourceId: source.id,
@@ -164,7 +168,7 @@ export class ResponseIdentityService {
             respondentEmail: parsed.respondentEmail,
             submittedAt: parsed.submittedAt,
           },
-            answerCreates(context.companyId, form, parsed.answers),
+            answerCreates(context.companyId, cycleForm, parsed.answers),
           );
           await tx.responseSourceIdentity.create({
             data: { companyId: context.companyId, formId: form.id, formSourceId: source.id, responseId: response.id, externalResponseId: data.sourceExternalResponseId },
@@ -216,6 +220,13 @@ export class ResponseIdentityService {
           },
         });
         if (!reconciliation) throw new ServiceNotFoundError("Response reconciliation");
+        if (resolution.action === "promote" && reconciliation.formSource.sourceType === IntegrationProvider.GOOGLE_SHEETS) {
+          throw new ServiceConflictError("A complementary Sheets event must match an official Forms response; otherwise keep it in reconciliation.");
+        }
+        const cycleId = reconciliation.form.cycleId;
+        if (!cycleId || !reconciliation.form.cycle) {
+          throw new ServiceConflictError("A reconciliação exige um formulário vinculado a um ciclo.");
+        }
         if (reconciliation.status === "MATCHED" || reconciliation.status === "PROMOTED") {
           if (resolution.action === "match" && reconciliation.responseId === resolution.responseId) return reconciliation;
           if (resolution.action === "promote" && reconciliation.status === "PROMOTED") return reconciliation;
@@ -223,9 +234,6 @@ export class ResponseIdentityService {
         }
         if (reconciliation.status !== "PENDING") throw new ServiceConflictError("A reconciliação não está pendente.");
 
-        if (resolution.action === "promote" && reconciliation.formSource.sourceType === IntegrationProvider.GOOGLE_SHEETS) {
-          throw new ServiceConflictError("A complementary Sheets event must match an official Forms response; otherwise keep it in reconciliation.");
-        }
         const saved = reconciliation.payload as { respondentEmail?: string; submittedAt?: string; answers?: Array<{ questionId: string; value: unknown }> };
         const imported = importedResponseSchema.parse({
           sourceExternalResponseId: reconciliation.externalResponseId,
@@ -236,7 +244,8 @@ export class ResponseIdentityService {
           ...(saved.submittedAt ? { submittedAt: saved.submittedAt } : {}),
           answers: saved.answers,
         });
-        const parsed = submissionFor(reconciliation.form, reconciliation.formSource, imported);
+        const cycleForm = { ...reconciliation.form, cycleId };
+        const parsed = submissionFor(cycleForm, reconciliation.formSource, imported);
 
         if (resolution.action === "match") {
           const target = await tx.response.findFirst({
@@ -263,7 +272,7 @@ export class ResponseIdentityService {
           companyId: context.companyId,
           surveyId: reconciliation.form.surveyId,
           revisionId: reconciliation.form.revisionId,
-          cycleId: reconciliation.form.cycleId,
+          cycleId,
           integrationId: reconciliation.formSource.integrationId,
           formId: reconciliation.formId,
           formSourceId: reconciliation.formSourceId,
@@ -273,7 +282,7 @@ export class ResponseIdentityService {
           respondentEmail: parsed.respondentEmail,
           submittedAt: parsed.submittedAt,
         },
-          answerCreates(context.companyId, reconciliation.form, parsed.answers),
+          answerCreates(context.companyId, cycleForm, parsed.answers),
         );
         await tx.responseSourceIdentity.create({
           data: { companyId: context.companyId, formId: reconciliation.formId, formSourceId: reconciliation.formSourceId, responseId: response.id, externalResponseId: reconciliation.externalResponseId },

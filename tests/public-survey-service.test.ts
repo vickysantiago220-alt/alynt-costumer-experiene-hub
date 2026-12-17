@@ -22,9 +22,10 @@ function createForm(overrides: Record<string, unknown> = {}) {
   return {
     id: "form-a",
     companyId: "company-a",
+    cycleId: "cycle-a",
     status: "ACTIVE",
     cycle: { status: "OPEN", archivedAt: null },
-    revision: { status: "PUBLISHED", publishedAt: new Date() },
+    revision: { status: "PUBLISHED", publishedAt: new Date(), type: "NPS" },
     survey: { archivedAt: null },
     ...overrides,
   };
@@ -102,6 +103,25 @@ describe("PublicSurveyService", () => {
         "http://localhost:3000"
       )
     ).rejects.toThrow("ciclo aberto");
+  });
+
+  it("publica pesquisa não NPS diretamente, sem ciclo", async () => {
+    const { prisma, update } = createPrisma(createForm({
+      cycleId: null,
+      cycle: null,
+      revision: { status: "PUBLISHED", publishedAt: new Date(), type: "CUSTOM" },
+    }));
+    await expect(new PublicSurveyService(prisma).publish(admin, "form-a", "http://localhost:3000")).resolves.toMatchObject({ formId: "form-a" });
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it("exige ciclo para publicar uma pesquisa NPS", async () => {
+    const { prisma, update } = createPrisma(createForm({
+      cycleId: null,
+      cycle: null,
+    }));
+    await expect(new PublicSurveyService(prisma).publish(admin, "form-a", "http://localhost:3000")).rejects.toThrow("NPS precisam ser publicadas por meio de um ciclo");
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("impede publicação de revisão não publicada", async () => {

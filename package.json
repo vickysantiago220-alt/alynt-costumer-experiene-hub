@@ -12,10 +12,17 @@
     "db:validate": "prisma validate"
   },
   "dependencies": {
-    "@prisma/client": "6.19.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@vercel/blob": "2.4.0",
+    "@xmldom/xmldom": "^0.9.12",
     "bcryptjs": "^3.0.3",
+    "fflate": "^0.8.2",
     "lucide-react": "^0.468.0",
+    "mammoth": "^1.13.1",
     "next": "^15.5.28",
+    "parse5": "^8.1.1",
+    "pg": "^8.16.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^2.15.0",
@@ -26,12 +33,17 @@
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.3",
     "autoprefixer": "^10.4.20",
+    "dotenv": "^16.6.1",
     "eslint": "9.39.5",
     "eslint-config-next": "^15.5.28",
-    "postcss": "^8.4.49",
-    "prisma": "6.19.3",
+    "postcss": "^8.5.35",
+    "prisma": "7.10.1",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "postcss": "$postcss"
   }
 }

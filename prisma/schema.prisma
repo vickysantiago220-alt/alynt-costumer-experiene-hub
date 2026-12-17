@@ -6,7 +6,6 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum MembershipRole {
@@ -29,6 +28,12 @@ enum SurveyType {
   CSAT
   CES
   CUSTOM
+}
+
+enum SurveyAudience {
+  CONSULTORIA
+  CLIENTE
+  BOTH
 }
 
 enum SurveyRevisionStatus {
@@ -84,6 +89,11 @@ enum QuestionType {
   DROPDOWN
   NUMBER
   SCALE
+  STAR_RATING
+  YES_NO
+  DATE
+  EMAIL
+  MULTIPLE_CHOICE_GRID
 }
 
 enum IntegrationProvider {
@@ -149,6 +159,7 @@ model Company {
   responses               Response[]
   answers                 ResponseAnswer[]
   integrations            Integration[]
+  sections                SurveySection[]
   formSources             SurveyFormSource[]
   formSourceReviews       SurveyFormSourceBackfillReview[]
   responseIdentities      ResponseSourceIdentity[]
@@ -204,6 +215,7 @@ model Client {
   company    Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
   cycles     SurveyCycle[]
   solutions  ClientSolution[]
+  forms      SurveyForm[]
 
   @@unique([id, companyId])
   @@unique([companyId, externalId])
@@ -247,6 +259,7 @@ model Survey {
   companyId   String
   name        String
   description String?
+  brandingLogoUrl String?
   status      SurveyStatus     @default(DRAFT)
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
@@ -268,6 +281,7 @@ model SurveyRevision {
   surveyId    String
   version     Int
   type        SurveyType                   @default(CUSTOM)
+  targetAudience SurveyAudience?
   status      SurveyRevisionStatus         @default(PUBLISHED)
   title       String
   description String?
@@ -276,6 +290,7 @@ model SurveyRevision {
   company     Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
   survey      Survey                       @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Restrict)
   questions   Question[]
+  sections    SurveySection[]
   cycles      SurveyCycle[]
   mappings    IntegrationQuestionMapping[]
   forms       SurveyForm[]
@@ -322,7 +337,9 @@ model SurveyForm {
   companyId         String
   surveyId          String
   revisionId        String
-  cycleId           String           @unique
+  cycleId           String?          @unique
+  hasCycle          Boolean          @default(false)
+  clientId          String?
   name              String
   status            SurveyFormStatus @default(DRAFT)
   publicTokenHash   String?          @unique
@@ -332,19 +349,42 @@ model SurveyForm {
   createdAt          DateTime                         @default(now())
   updatedAt          DateTime                         @updatedAt
   company            Company                          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  client             Client?                          @relation(fields: [clientId, companyId], references: [id, companyId], onDelete: Restrict)
   survey             Survey                           @relation(fields: [surveyId, companyId], references: [id, companyId], onDelete: Restrict)
   revision           SurveyRevision                   @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
-  cycle              SurveyCycle                      @relation(fields: [cycleId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
+  cycle              SurveyCycle?                     @relation(fields: [cycleId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
   sources            SurveyFormSource[]
-  responses          Response[]
+  responses          Response[]                       @relation("ResponseFormCycle")
+  responsesByScope   Response[]                       @relation("ResponseFormScope")
   reviews            SurveyFormSourceBackfillReview[]
   responseIdentities ResponseSourceIdentity[]
   reconciliations    ResponseReconciliation[]
 
   @@unique([id, companyId])
+  @@unique([id, companyId, surveyId, revisionId])
+  @@unique([id, companyId, surveyId, revisionId, hasCycle])
   @@unique([cycleId, companyId, surveyId, revisionId])
   @@unique([id, companyId, surveyId, revisionId, cycleId])
   @@index([companyId, surveyId, status])
+  @@index([companyId, clientId, status])
+}
+
+model SurveySection {
+  id          String         @id @default(cuid())
+  companyId   String
+  surveyId    String
+  revisionId  String
+  title       String
+  description String?
+  position    Int
+  createdAt   DateTime       @default(now())
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  revision    SurveyRevision @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  questions   Question[]
+
+  @@unique([id, companyId, surveyId, revisionId])
+  @@unique([revisionId, position])
+  @@index([revisionId, companyId, surveyId])
 }
 
 model Question {
@@ -352,17 +392,24 @@ model Question {
   companyId   String
   surveyId    String
   revisionId  String
+  sectionId   String?
   externalKey String? // Stable internal key across revisions when applicable.
   text        String
   type        QuestionType
+  audience    SurveyAudience                @default(BOTH)
   required    Boolean                      @default(false)
+  instructions String?
   position    Int
   minValue    Decimal?                     @db.Decimal(12, 4)
   maxValue    Decimal?                     @db.Decimal(12, 4)
+  minSelections Int?
+  maxSelections Int?
   options     Json?
+  settings    Json?
   createdAt   DateTime                     @default(now())
   company     Company                      @relation(fields: [companyId], references: [id], onDelete: Restrict)
   revision    SurveyRevision               @relation(fields: [revisionId, companyId, surveyId], references: [id, companyId, surveyId], onDelete: Restrict)
+  section     SurveySection?               @relation(fields: [sectionId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
   answers     ResponseAnswer[]
   mappings    IntegrationQuestionMapping[]
 
@@ -371,6 +418,7 @@ model Question {
   @@unique([revisionId, externalKey])
   @@index([revisionId, companyId, surveyId])
   @@index([companyId, surveyId, revisionId])
+  @@index([sectionId, companyId, surveyId, revisionId])
 }
 
 model Integration {
@@ -490,7 +538,8 @@ model Response {
   companyId                   String
   surveyId                    String
   revisionId                  String
-  cycleId                     String
+  cycleId                     String?
+  hasCycle                    Boolean                  @default(false)
   integrationId               String?
   publicSubmissionKey         String?                  @unique
   formId                      String?
@@ -499,20 +548,27 @@ model Response {
   externalResponseId          String?
   ingestionKey                String // Mandatory server-issued/source key for safe idempotency when source IDs are absent.
   respondentEmail             String?
+  respondentAudience          SurveyAudience?
   submittedAt                 DateTime                 @default(now())
   receivedAt                  DateTime                 @default(now())
   payloadFingerprint          String? // Optional backend-computed fingerprint; not a substitute for source ID.
   company                     Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   cycleIntegration            SurveyCycleIntegration?  @relation(fields: [cycleId, integrationId, companyId, surveyId, revisionId], references: [cycleId, integrationId, companyId, surveyId, revisionId], onDelete: Restrict)
-  form                        SurveyForm?              @relation(fields: [formId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  form                        SurveyForm?              @relation("ResponseFormCycle", fields: [formId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict, map: "Response_formId_companyId_surveyId_revisionId_cycleId_fkey")
+  formScope                   SurveyForm?              @relation("ResponseFormScope", fields: [formId, companyId, surveyId, revisionId, hasCycle], references: [id, companyId, surveyId, revisionId, hasCycle], onDelete: Restrict, map: "Response_form_scope_fkey")
   formSource                  SurveyFormSource?        @relation(fields: [formSourceId, companyId, formId, integrationId], references: [id, companyId, formId, integrationId], onDelete: Restrict)
-  answers                     ResponseAnswer[]
-  actionPlans                 ActionPlan[]
-  actionPlanEvidence          ActionPlanEvidence[]
+  answers                     ResponseAnswer[]         @relation("ResponseAnswerCycle")
+  answersByScope              ResponseAnswer[]         @relation("ResponseAnswerScope")
+  actionPlans                 ActionPlan[]             @relation("ActionPlanResponseCycle")
+  actionPlansByScope          ActionPlan[]             @relation("ActionPlanResponseScope")
+  actionPlanEvidence          ActionPlanEvidence[]     @relation("ActionPlanEvidenceResponseCycle")
+  actionPlanEvidenceByScope   ActionPlanEvidence[]     @relation("ActionPlanEvidenceResponseScope")
   sourceIdentities            ResponseSourceIdentity[]
   reconciliations             ResponseReconciliation[]
 
   @@unique([id, companyId, surveyId, revisionId, cycleId])
+  @@unique([id, companyId, surveyId, revisionId])
+  @@unique([id, companyId, surveyId, revisionId, hasCycle])
   @@unique([id, companyId, formId])
   @@unique([formId, canonicalExternalResponseId])
   @@unique([integrationId, externalResponseId])
@@ -521,6 +577,8 @@ model Response {
   @@index([cycleId, companyId])
   @@index([integrationId, companyId, receivedAt])
   @@index([companyId, submittedAt])
+  @@index([companyId, surveyId, respondentAudience, submittedAt])
+  @@index([formId, companyId, surveyId, revisionId, hasCycle], map: "Response_form_scope_idx")
 }
 
 // Source-specific external IDs can be confirmed against one canonical response.
@@ -570,13 +628,15 @@ model ResponseAnswer {
   companyId   String
   surveyId    String
   revisionId  String
-  cycleId     String
+  cycleId     String?
+  hasCycle    Boolean      @default(false)
   responseId  String
   questionId  String
   value       Json
   createdAt   DateTime     @default(now())
   company     Company      @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  response    Response     @relation(fields: [responseId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  response    Response?    @relation("ResponseAnswerCycle", fields: [responseId, companyId, surveyId, revisionId, cycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict, map: "ResponseAnswer_responseId_companyId_surveyId_revisionId_cy_fkey")
+  responseScope Response   @relation("ResponseAnswerScope", fields: [responseId, companyId, surveyId, revisionId, hasCycle], references: [id, companyId, surveyId, revisionId, hasCycle], onDelete: Restrict, map: "ResponseAnswer_response_scope_fkey")
   question    Question     @relation(fields: [questionId, companyId, surveyId, revisionId], references: [id, companyId, surveyId, revisionId], onDelete: Restrict)
   actionPlans ActionPlan[]
 
@@ -585,6 +645,7 @@ model ResponseAnswer {
   @@unique([responseId, questionId])
   @@unique([id, companyId, responseId])
   @@index([responseId, companyId, surveyId, revisionId, cycleId])
+  @@index([responseId, companyId, surveyId, revisionId, hasCycle], map: "ResponseAnswer_response_scope_idx")
   @@index([questionId, companyId, surveyId, revisionId])
   @@index([companyId, cycleId])
 }
@@ -595,7 +656,8 @@ model ActionPlan {
   responseId           String
   responseSurveyId     String
   responseRevisionId   String
-  responseCycleId      String
+  responseCycleId      String?
+  hasCycle             Boolean          @default(false)
   feedbackAnswerId     String?
   title                String
   description          String?
@@ -608,7 +670,8 @@ model ActionPlan {
   completedAt          DateTime?
   archivedAt           DateTime?
   company              Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  feedback             Response         @relation(fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  feedback             Response?        @relation("ActionPlanResponseCycle", fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict, map: "ActionPlan_responseId_companyId_responseSurveyId_responseR_fkey")
+  feedbackScope        Response         @relation("ActionPlanResponseScope", fields: [responseId, companyId, responseSurveyId, responseRevisionId, hasCycle], references: [id, companyId, surveyId, revisionId, hasCycle], onDelete: Restrict, map: "ActionPlan_response_scope_fkey")
   feedbackAnswer       ResponseAnswer?  @relation(fields: [feedbackAnswerId, companyId, responseId], references: [id, companyId, responseId], onDelete: Restrict)
   assignee             Membership?      @relation("PlanAssignee", fields: [assigneeMembershipId, companyId], references: [id, companyId], onDelete: Restrict)
   tasks                ActionTask[]
@@ -619,6 +682,7 @@ model ActionPlan {
   @@unique([id, companyId])
   @@index([companyId, status, priority, dueAt])
   @@index([responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId])
+  @@index([responseId, companyId, responseSurveyId, responseRevisionId, hasCycle], map: "ActionPlan_response_scope_idx")
   @@index([responseId, companyId])
   @@index([feedbackAnswerId, companyId, responseId])
   @@index([assigneeMembershipId, companyId, status])
@@ -631,18 +695,21 @@ model ActionPlanEvidence {
   responseId         String
   responseSurveyId   String
   responseRevisionId String
-  responseCycleId    String
+  responseCycleId    String?
+  hasCycle           Boolean  @default(false)
   responseAnswerId   String
   createdAt          DateTime @default(now())
 
   company        Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
   actionPlan     ActionPlan     @relation(fields: [actionPlanId, companyId], references: [id, companyId], onDelete: Restrict)
-  response       Response       @relation(fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict)
+  response       Response?      @relation("ActionPlanEvidenceResponseCycle", fields: [responseId, companyId, responseSurveyId, responseRevisionId, responseCycleId], references: [id, companyId, surveyId, revisionId, cycleId], onDelete: Restrict, map: "ActionPlanEvidence_responseId_companyId_responseSurveyId_r_fkey")
+  responseScope  Response      @relation("ActionPlanEvidenceResponseScope", fields: [responseId, companyId, responseSurveyId, responseRevisionId, hasCycle], references: [id, companyId, surveyId, revisionId, hasCycle], onDelete: Restrict, map: "ActionPlanEvidence_response_scope_fkey")
   responseAnswer ResponseAnswer @relation(fields: [responseAnswerId, companyId, responseId], references: [id, companyId, responseId], onDelete: Restrict)
 
   @@unique([actionPlanId, responseAnswerId])
   @@index([companyId, actionPlanId])
   @@index([responseId, companyId])
+  @@index([responseId, companyId, responseSurveyId, responseRevisionId, hasCycle], map: "ActionPlanEvidence_response_scope_idx")
   @@index([responseAnswerId, companyId, responseId])
 }
 

@@ -2,18 +2,22 @@ import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api/errors";
 import { prisma } from "@/lib/prisma";
 import { PublicResponseService } from "@/lib/services/public-response-service";
+import { z } from "zod";
 
 type RouteContext = {
   params: Promise<{ token: string }>;
 };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: RouteContext
 ) {
   try {
     const { token } = await params;
-    const result = await new PublicResponseService(prisma).getPublicForm(token);
+    const respondentAudience = z.enum(["CONSULTORIA", "CLIENTE"]).optional().parse(
+      new URL(request.url).searchParams.get("respondentAudience") ?? undefined
+    );
+    const result = await new PublicResponseService(prisma).getPublicForm(token, respondentAudience);
 
     return NextResponse.json(result);
   } catch (error) {

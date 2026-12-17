@@ -27,18 +27,24 @@ function createForm(overrides: Record<string, unknown> = {}) {
     },
     revision: {
       status: "PUBLISHED",
+      type: "NPS",
       questions: [
         {
           id: "question-a",
           text: "Quanto você recomendaria nossa empresa?",
           type: "NPS",
+          audience: "BOTH",
           required: true,
           position: 1,
           minValue: null,
           maxValue: null,
+          minSelections: null,
+          maxSelections: null,
           options: null,
+          settings: null,
         },
       ],
+      sections: [],
     },
     survey: {
       name: "Experiência do Cliente",
@@ -112,6 +118,74 @@ describe("PublicResponseService", () => {
         },
       })
     );
+  });
+
+  it("exibe logotipo apenas em pesquisas personalizadas", async () => {
+    const customForm = createForm({
+      cycleId: null,
+      cycle: null,
+      revision: {
+        status: "PUBLISHED",
+        type: "CUSTOM",
+        questions: [],
+        sections: [],
+      },
+      survey: {
+        name: "Pesquisa personalizada",
+        description: null,
+        brandingLogoUrl: "https://store.public.blob.vercel-storage.com/logo.png",
+        archivedAt: null,
+      },
+    });
+    const customService = new PublicResponseService(createPrisma(customForm).prisma);
+    await expect(customService.getPublicForm(token)).resolves.toMatchObject({
+      surveyType: "CUSTOM",
+      brandingLogoUrl: "https://store.public.blob.vercel-storage.com/logo.png",
+    });
+
+    const npsService = new PublicResponseService(createPrisma(createForm({
+      survey: {
+        name: "Pesquisa NPS",
+        description: null,
+        brandingLogoUrl: "https://store.public.blob.vercel-storage.com/should-not-show.png",
+        archivedAt: null,
+      },
+    })).prisma);
+    await expect(npsService.getPublicForm(token)).resolves.toMatchObject({
+      surveyType: "NPS",
+      brandingLogoUrl: null,
+    });
+  });
+
+  it("não revela perguntas antes da identificação e filtra pelo público selecionado", async () => {
+    const form = createForm({
+      revision: {
+        status: "PUBLISHED",
+        targetAudience: "BOTH",
+        sections: [],
+        questions: [
+          { id: "shared", text: "Pergunta comum", type: "TEXT_SHORT", audience: "BOTH", required: false, position: 1, minValue: null, maxValue: null, options: null },
+          { id: "consulting", text: "Pergunta consultoria", type: "TEXT_SHORT", audience: "CONSULTORIA", required: false, position: 2, minValue: null, maxValue: null, options: null },
+          { id: "client", text: "Pergunta cliente", type: "TEXT_SHORT", audience: "CLIENTE", required: false, position: 3, minValue: null, maxValue: null, options: null },
+        ],
+      },
+    });
+    const { prisma } = createPrisma(form);
+    const service = new PublicResponseService(prisma);
+
+    await expect(service.getPublicForm(token)).resolves.toMatchObject({
+      targetAudience: "BOTH",
+      respondentAudience: null,
+      questions: [],
+    });
+    await expect(service.getPublicForm(token, "CONSULTORIA")).resolves.toMatchObject({
+      respondentAudience: "CONSULTORIA",
+      questions: [{ id: "shared" }, { id: "consulting" }],
+    });
+    await expect(service.getPublicForm(token, "CLIENTE")).resolves.toMatchObject({
+      respondentAudience: "CLIENTE",
+      questions: [{ id: "shared" }, { id: "client" }],
+    });
   });
 
   it("rejeita token inválido sem consultar o banco", async () => {
@@ -236,6 +310,40 @@ describe("PublicResponseService", () => {
           value: 9,
         }),
       ],
+    });
+  });
+
+  it("persiste o público do respondente e rejeita respostas de perguntas de outro público", async () => {
+      const form = createForm({
+        revision: {
+          status: "PUBLISHED",
+          targetAudience: "BOTH",
+          questions: [
+            { id: "consulting", text: "Pergunta consultoria", type: "TEXT_SHORT", audience: "CONSULTORIA", required: true, position: 1, minValue: null, maxValue: null, options: null },
+            { id: "client", text: "Pergunta cliente", type: "TEXT_SHORT", audience: "CLIENTE", required: true, position: 2, minValue: null, maxValue: null, options: null },
+          ],
+        },
+      });
+      const { prisma, responseCreate, createMany } = createPrisma(form);
+      const service = new PublicResponseService(prisma);
+
+      await expect(service.submit(token, {
+        ...validSubmission,
+        respondentAudience: "CONSULTORIA",
+        answers: [{ questionId: "client", value: "Resposta privada" }],
+      })).rejects.toThrow();
+      expect(responseCreate).not.toHaveBeenCalled();
+
+      await service.submit(token, {
+        ...validSubmission,
+        respondentAudience: "CONSULTORIA",
+        answers: [{ questionId: "consulting", value: "Resposta" }],
+      });
+      expect(responseCreate).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ respondentAudience: "CONSULTORIA" }),
+      }));
+      expect(createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ questionId: "consulting" })],
     });
   });
 

@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       where: {
         companyId: context.companyId,
         cycleId: { in: cycleIds },
-        response: {
+        responseScope: {
           is: {
             reconciliations: {
               none: { status: "PENDING" },
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
         id: true,
         responseId: true,
         value: true,
-        response: {
+        responseScope: {
           select: {
             id: true,
             surveyId: true,
@@ -219,10 +219,10 @@ export async function POST(request: Request) {
       const created = await tx.actionPlan.create({
         data: {
           companyId: context.companyId,
-          responseId: firstEvidence.response.id,
-          responseSurveyId: firstEvidence.response.surveyId,
-          responseRevisionId: firstEvidence.response.revisionId,
-          responseCycleId: firstEvidence.response.cycleId,
+          responseId: firstEvidence.responseScope.id,
+          responseSurveyId: firstEvidence.responseScope.surveyId,
+          responseRevisionId: firstEvidence.responseScope.revisionId,
+          responseCycleId: firstEvidence.responseScope.cycleId,
           feedbackAnswerId: firstEvidence.id,
           title: body.title ?? opportunity.title,
           description: body.description ?? opportunity.recommendation,
@@ -236,10 +236,10 @@ export async function POST(request: Request) {
         data: evidenceAnswers.map((answer) => ({
           companyId: context.companyId,
           actionPlanId: created.id,
-          responseId: answer.response.id,
-          responseSurveyId: answer.response.surveyId,
-          responseRevisionId: answer.response.revisionId,
-          responseCycleId: answer.response.cycleId,
+          responseId: answer.responseScope.id,
+          responseSurveyId: answer.responseScope.surveyId,
+          responseRevisionId: answer.responseScope.revisionId,
+          responseCycleId: answer.responseScope.cycleId,
           responseAnswerId: answer.id,
         })),
       });

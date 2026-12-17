@@ -33,6 +33,7 @@ export class PublicSurveyService {
           select: {
             status: true,
             publishedAt: true,
+            type: true,
           },
         },
         survey: {
@@ -53,10 +54,14 @@ export class PublicSurveyService {
       );
     }
 
-    if (form.cycle.archivedAt || form.cycle.status !== "OPEN") {
+    if (form.cycleId && (!form.cycle || form.cycle.archivedAt || form.cycle.status !== "OPEN")) {
       throw new ServiceConflictError(
         "O formulário só pode ser publicado em um ciclo aberto."
       );
+    }
+
+    if (!form.cycleId && form.revision.type === "NPS") {
+      throw new ServiceConflictError("Pesquisas NPS precisam ser publicadas por meio de um ciclo.");
     }
 
     if (form.revision.status !== "PUBLISHED") {

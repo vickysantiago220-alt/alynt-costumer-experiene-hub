@@ -10,7 +10,7 @@ MVP inicial da plataforma de experiência do cliente para EvolutionSoft e Evolut
 - Estrutura preparada para evoluir para PostgreSQL + Prisma e integração Google Forms/Sheets.
 
 ## Importante
-Esta versão é somente a camada visual e de navegação, com dados fictícios para demonstração. Ainda **não** grava dados, autentica usuários nem aplica permissões reais. A separação por empresa precisa ser implementada e validada no backend antes de usar dados reais.
+O texto acima descreve o MVP visual original e não o estado atual do projeto. O sistema agora inclui APIs, autenticação, permissões por empresa e persistência com Prisma/PostgreSQL. As migrations recentes ainda precisam ser revisadas e testadas em uma cópia isolada do banco antes de qualquer uso em produção.
 
 ## Como executar no Windows (PowerShell)
 
@@ -26,11 +26,12 @@ Abra http://localhost:3000
 
 Se o ZIP for extraído em outra pasta, ajuste o `cd` para o caminho correspondente.
 
-## Próximas etapas
-1. Configurar PostgreSQL e Prisma (`npm run db:validate` e `npm run db:generate`).
-2. Aplicar a primeira migration somente depois de configurar e autenticar uma conexão PostgreSQL.
-3. Criar as entidades Company, User, Membership, Client, Survey, SurveyCycle, Question, Response, ResponseAnswer e Integration (modeladas em `prisma/schema.prisma`).
-4. Implementar login e permissões por empresa.
-5. Criar endpoint seguro para receber envios do Google Apps Script.
-6. Configurar idempotência, validação e logs de integração.
-7. Substituir os dados demonstrativos pelas consultas ao banco.
+## Logotipos de pesquisas personalizadas
+
+O upload usa Vercel Blob. Configure `BLOB_READ_WRITE_TOKEN` no ambiente local e nas variáveis do projeto Vercel; o token nunca deve ser commitado. Os arquivos aceitos são PNG, JPG, JPEG e SVG, com limite de 2 MB. O SVG é validado e reduzido a um subconjunto seguro antes do armazenamento.
+
+## Antes de testar
+1. Use Node.js 20.19 ou superior e configure uma cópia local isolada do PostgreSQL em `DATABASE_URL`.
+2. Execute `npm run db:validate`, `npm test` e `npx tsc --noEmit`.
+3. Revise as migrations pendentes e teste-as somente nessa cópia isolada; elas não são aplicadas automaticamente.
+4. Configure `BLOB_READ_WRITE_TOKEN` para testar uploads de logotipo.

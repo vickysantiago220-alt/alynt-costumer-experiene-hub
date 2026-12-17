@@ -5,14 +5,17 @@ describe("bootstrap database authentication", () => {
   it("passes the hidden password to Prisma in memory without mutating environment configuration", () => {
     const secret = "test:p@ss/word?not-for-logs";
     const before = process.env.DATABASE_URL;
-    let options: { datasources: { db: { url: string } }; log: string[] } | undefined;
+    let adapterOptions: { connectionString: string; max: number; connectionTimeoutMillis: number } | undefined;
+    let options: { adapter: unknown; log: string[] } | undefined;
+    class FakePrismaPg {
+      constructor(value: typeof adapterOptions) { adapterOptions = value; }
+    }
     class FakePrismaClient {
       constructor(value: typeof options) { options = value; }
     }
 
-    createAuthenticatedPrisma(secret, FakePrismaClient as never);
-
-    const parsed = new URL(options!.datasources.db.url);
+    createAuthenticatedPrisma(secret, FakePrismaClient as never, FakePrismaPg as never);
+    const parsed = new URL(adapterOptions!.connectionString);
     expect(parsed.hostname).toBe("localhost");
     expect(parsed.port).toBe("5432");
     expect(parsed.pathname).toBe("/customer_experience_hub");

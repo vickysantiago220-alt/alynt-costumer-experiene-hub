@@ -13,6 +13,11 @@ export const surveyFormCreateSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
 }).strict();
 
+export const directSurveyFormCreateSchema = z.object({
+  clientId: idSchema.nullable().optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+}).strict();
+
 export const importedResponseSchema = z.object({
   sourceExternalResponseId: z.string().trim().min(1).max(500),
   canonicalExternalResponseId: z.string().trim().min(1).max(500).optional(),

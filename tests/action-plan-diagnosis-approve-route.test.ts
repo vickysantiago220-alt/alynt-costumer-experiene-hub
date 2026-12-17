@@ -65,7 +65,7 @@ const answerRows = [
     id: "answer-1",
     responseId: "response-1",
     value: "O sistema apresenta erro",
-    response: {
+    responseScope: {
       id: "response-1",
       surveyId: "survey-1",
       revisionId: "revision-1",
@@ -82,7 +82,7 @@ const answerRows = [
     id: "answer-2",
     responseId: "response-2",
     value: "A plataforma está instável",
-    response: {
+    responseScope: {
       id: "response-2",
       surveyId: "survey-1",
       revisionId: "revision-1",

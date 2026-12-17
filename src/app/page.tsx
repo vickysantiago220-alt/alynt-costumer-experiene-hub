@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import AppShell from "@/components/app-shell";
 import SurveysWorkspace from "@/components/surveys/surveys-workspace";
-import ReportsWorkspace from "@/components/reports/reports-workspace";
+import AnalyticsWorkspace from "@/components/reports/analytics-workspace";
 import ResponsesWorkspace from "@/components/responses/responses-workspace";
 import ActionPlansWorkspace from "@/components/action-plans/action-plans-workspace";
 import CompaniesAccessWorkspace from "@/components/companies/companies-access-workspace";
@@ -351,7 +351,7 @@ export default function Home() {
             companyName={companyName}
           />
         ) : page === "Relatórios" ? (
-          <ReportsWorkspace
+          <AnalyticsWorkspace
             key={tenantViewKey(companyId)}
             companyId={companyId}
             companyName={companyName}

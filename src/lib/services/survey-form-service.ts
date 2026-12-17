@@ -2,10 +2,69 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import type { TenantContext } from "@/lib/tenancy/context";
 import { requirePermission } from "@/lib/permissions/policy";
 import { ServiceConflictError, ServiceNotFoundError } from "@/lib/services/errors";
-import { surveyFormSourceCreateSchema } from "@/lib/validations/survey-forms";
+import { directSurveyFormCreateSchema, surveyFormSourceCreateSchema } from "@/lib/validations/survey-forms";
 
 export class SurveyFormService {
   constructor(private readonly prisma: PrismaClient) {}
+
+  async createDirect(context: TenantContext, surveyId: string, input: unknown) {
+    requirePermission(context.role, "surveys:write");
+    const data = directSurveyFormCreateSchema.parse(input);
+    return this.prisma.$transaction(async (tx) => {
+      const survey = await tx.survey.findFirst({
+        where: { id: surveyId, companyId: context.companyId, archivedAt: null, status: { in: ["ACTIVE", "PAUSED"] } },
+        include: { revisions: { where: { status: "PUBLISHED" }, orderBy: { version: "desc" }, take: 1 } },
+      });
+      if (!survey) throw new ServiceNotFoundError("Published survey");
+      const revision = survey.revisions[0];
+      if (!revision) throw new ServiceConflictError("A pesquisa não possui revisão publicada.");
+      if (revision.type === "NPS") throw new ServiceConflictError("Pesquisas NPS precisam utilizar ciclos.");
+
+      const clientId = data.clientId ?? null;
+      const client = clientId
+        ? await tx.client.findFirst({
+            where: { id: clientId, companyId: context.companyId, archivedAt: null },
+            select: { id: true, name: true },
+          })
+        : null;
+      if (clientId && !client) throw new ServiceNotFoundError("Client");
+
+      const existing = await tx.surveyForm.findFirst({
+        where: { companyId: context.companyId, surveyId, revisionId: revision.id, cycleId: null, clientId },
+        select: {
+          id: true,
+          name: true,
+          clientId: true,
+          status: true,
+          publicPublishedAt: true,
+          publicRevokedAt: true,
+          client: { select: { id: true, name: true } },
+        },
+      });
+      if (existing) return existing;
+
+      return tx.surveyForm.create({
+        data: {
+          companyId: context.companyId,
+          surveyId,
+          revisionId: revision.id,
+          cycleId: null,
+          clientId,
+          name: data.name ?? `${revision.title}${client ? ` · ${client.name}` : ""}`,
+          status: "DRAFT",
+        },
+        select: {
+          id: true,
+          name: true,
+          clientId: true,
+          status: true,
+          publicPublishedAt: true,
+          publicRevokedAt: true,
+          client: { select: { id: true, name: true } },
+        },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
 
   async getForCycle(context: TenantContext, cycleId: string, surveyId?: string) {
     requirePermission(context.role, "surveys:read");
@@ -17,6 +76,7 @@ export class SurveyFormService {
       },
     });
     if (!form) throw new ServiceNotFoundError("Survey form");
+    if (!form.cycleId) throw new ServiceConflictError("Fontes de integração só podem ser vinculadas a formulários de ciclo.");
     return form;
   }
 
@@ -61,6 +121,8 @@ export class SurveyFormService {
           include: { sources: true },
         });
         if (!form) throw new ServiceNotFoundError("Survey form");
+        const cycleId = form.cycleId;
+        if (!cycleId) throw new ServiceConflictError("Fontes de integração só podem ser vinculadas a formulários de ciclo.");
 
         const integration = await tx.integration.findFirst({
           where: { id: data.integrationId, companyId: context.companyId, archivedAt: null },
@@ -115,10 +177,10 @@ export class SurveyFormService {
 
         // Keep the legacy relation used by existing Response foreign keys during the transition.
         await tx.surveyCycleIntegration.upsert({
-          where: { cycleId_integrationId: { cycleId: form.cycleId, integrationId: integration.id } },
+          where: { cycleId_integrationId: { cycleId, integrationId: integration.id } },
           create: {
             companyId: context.companyId,
-            cycleId: form.cycleId,
+            cycleId,
             surveyId: form.surveyId,
             revisionId: form.revisionId,
             integrationId: integration.id,

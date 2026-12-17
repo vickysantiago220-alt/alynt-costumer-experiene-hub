@@ -8,14 +8,17 @@ export type QuestionRule = {
   required?: boolean;
   minValue: number | null;
   maxValue: number | null;
+  minSelections?: number | null;
+  maxSelections?: number | null;
   options: unknown;
+  settings?: unknown;
 };
 
 export type ResponseBinding = {
   companyId: string;
   surveyId: string;
   revisionId: string;
-  cycleId: string;
+  cycleId: string | null;
   questions: QuestionRule[];
 };
 
@@ -27,7 +30,8 @@ const answerSchema = z.object({
   ),
 }).strict();
 
-const answersBase = z.array(answerSchema).min(1);
+const answersBase = z.array(answerSchema).min(1).max(200);
+const publicAnswersBase = z.array(answerSchema).max(200);
 
 const responseSubmissionBase = z.object({
   cycleId: idSchema,
@@ -41,12 +45,30 @@ const responseSubmissionBase = z.object({
 
 const publicResponseSubmissionBase = z.object({
   respondentEmail: z.string().trim().email().max(320).optional(),
-  answers: answersBase,
+  answers: publicAnswersBase,
 }).strict();
 
 function choiceValues(options: unknown): string[] {
   if (!Array.isArray(options)) return [];
   return options.filter((value): value is string => typeof value === "string");
+}
+
+function gridSettings(value: unknown): { rows: string[]; columns: string[]; selectionMode: "SINGLE" | "MULTIPLE" } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const settings = value as Record<string, unknown>;
+  if (!Array.isArray(settings.rows) || !Array.isArray(settings.columns) ||
+      (settings.selectionMode !== "SINGLE" && settings.selectionMode !== "MULTIPLE") ||
+      !settings.rows.every((row) => typeof row === "string") ||
+      !settings.columns.every((column) => typeof column === "string")) {
+    return null;
+  }
+  return { rows: settings.rows, columns: settings.columns, selectionMode: settings.selectionMode };
+}
+
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function validateAnswerValue(value: unknown, question: QuestionRule): string | null {
@@ -63,6 +85,18 @@ function validateAnswerValue(value: unknown, question: QuestionRule): string | n
       }
       if (question.minValue === null || question.maxValue === null || question.minValue > question.maxValue) {
         return "Question scale is not configured correctly";
+      }
+      return value >= question.minValue && value <= question.maxValue
+        ? null : `Value must be between ${question.minValue} and ${question.maxValue}`;
+
+    case "STAR_RATING":
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        return "Star rating must be an integer";
+      }
+      if (question.minValue === null || question.maxValue === null ||
+          !Number.isInteger(question.minValue) || !Number.isInteger(question.maxValue) ||
+          question.minValue < 1 || question.maxValue > 10 || question.minValue >= question.maxValue) {
+        return "Star rating limits are not configured correctly";
       }
       return value >= question.minValue && value <= question.maxValue
         ? null : `Value must be between ${question.minValue} and ${question.maxValue}`;
@@ -94,10 +128,53 @@ function validateAnswerValue(value: unknown, question: QuestionRule): string | n
 
     case "MULTIPLE_CHOICE": {
       const choices = choiceValues(question.options);
-      return Array.isArray(value) &&
-        value.length > 0 &&
-        value.every((choice) => typeof choice === "string" && choices.includes(choice))
-        ? null : "Answers must be configured choices";
+      if (!Array.isArray(value) || !value.every((choice) => typeof choice === "string" && choices.includes(choice)) ||
+          new Set(value).size !== value.length) {
+        return "Answers must be configured choices";
+      }
+      const minimum = question.minSelections ?? 1;
+      const maximum = question.maxSelections ?? choices.length;
+      return value.length >= minimum && value.length <= maximum
+        ? null : `Select between ${minimum} and ${maximum} choices`;
+    }
+
+    case "YES_NO":
+      return typeof value === "boolean" ? null : "Answer must be yes or no";
+
+    case "DATE":
+      return isIsoDate(value) ? null : "Date answer must use YYYY-MM-DD";
+
+    case "EMAIL":
+      return typeof value === "string" && z.string().email().safeParse(value).success
+        ? null : "Answer must be a valid email address";
+
+    case "MULTIPLE_CHOICE_GRID": {
+      const settings = gridSettings(question.settings);
+      if (!settings || typeof value !== "object" || value === null || Array.isArray(value)) {
+        return "Grid answer is invalid";
+      }
+      const answers = value as Record<string, unknown>;
+      const rowNames = new Set(settings.rows);
+      if (Object.keys(answers).some((row) => !rowNames.has(row))) return "Grid contains an unknown row";
+      for (const row of settings.rows) {
+        const selected = answers[row];
+        if (selected === undefined) {
+          if (question.required) return "Every required grid row must be answered";
+          continue;
+        }
+        if (settings.selectionMode === "SINGLE") {
+          if (typeof selected !== "string" || !settings.columns.includes(selected)) return "Grid selection is invalid";
+          continue;
+        }
+        if (!Array.isArray(selected) || !selected.every((item) => typeof item === "string" && settings.columns.includes(item)) ||
+            new Set(selected).size !== selected.length) {
+          return "Grid selections are invalid";
+        }
+        const minimum = question.minSelections ?? 1;
+        const maximum = question.maxSelections ?? settings.columns.length;
+        if (selected.length < minimum || selected.length > maximum) return "Grid selection limits are invalid";
+      }
+      return null;
     }
   }
 }
