@@ -135,7 +135,7 @@ export const surveyListQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   type: z.enum(surveyTypes).optional(),
   status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]).optional(),
-}).strict();
+}).strip();
 
 const cycleFields = {
   name: z.string().trim().min(1).max(200),
