@@ -12,10 +12,13 @@ const MAX_UNCOMPRESSED_SIZE = 20 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 1000;
 
 type HtmlNode = DefaultTreeAdapterMap["node"];
-
+type ImportedQuestionType =
+  | "TEXT_SHORT" | "TEXT_LONG" | "SINGLE_CHOICE" | "MULTIPLE_CHOICE"
+  | "SCALE" | "STAR_RATING" | "YES_NO" | "DATE" | "MULTIPLE_CHOICE_GRID"
+  | "NUMBER" | "EMAIL";
 type ImportedQuestion = {
   text: string;
-  type: "TEXT_SHORT" | "TEXT_LONG" | "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "SCALE" | "STAR_RATING" | "YES_NO" | "DATE" | "MULTIPLE_CHOICE_GRID" | "NUMBER" | "EMAIL";
+  type: ImportedQuestionType;
   audience: SurveyAudience;
   required: boolean;
   instructions?: string;
@@ -26,14 +29,19 @@ type ImportedQuestion = {
   options?: string[];
   settings?: { rows: string[]; columns: string[]; selectionMode: "SINGLE" | "MULTIPLE" };
 };
-
 type PendingQuestion = {
   text: string;
   required?: boolean;
   options: string[];
   hints: string[];
-  grid?: ImportedQuestion["settings"];
+  explicitType?: ImportedQuestionType;
+  minSelections?: number;
+  maxSelections?: number;
+  gridRows: string[];
+  gridColumns: string[];
+  gridSelectionMode: "SINGLE" | "MULTIPLE";
 };
+type HtmlBlock = { tag: string | null; text: string; isListItem: boolean };
 
 function assertSafeDocxArchive(buffer: Buffer) {
   if (buffer.length < 22 || buffer.length > MAX_COMPRESSED_SIZE) {
@@ -42,29 +50,22 @@ function assertSafeDocxArchive(buffer: Buffer) {
   if (buffer[0] !== 0x50 || buffer[1] !== 0x4b || buffer[2] !== 0x03 || buffer[3] !== 0x04) {
     throw new ServiceConflictError("O arquivo enviado não é um documento DOCX válido.");
   }
-
   const searchStart = Math.max(0, buffer.length - 65_557);
   let eocdOffset = -1;
   for (let offset = buffer.length - 22; offset >= searchStart; offset -= 1) {
-    if (buffer.readUInt32LE(offset) === 0x06054b50) {
-      eocdOffset = offset;
-      break;
-    }
+    if (buffer.readUInt32LE(offset) === 0x06054b50) { eocdOffset = offset; break; }
   }
   if (eocdOffset < 0) throw new ServiceConflictError("O arquivo DOCX está incompleto ou inválido.");
-
   const diskNumber = buffer.readUInt16LE(eocdOffset + 4);
   const centralDisk = buffer.readUInt16LE(eocdOffset + 6);
   const entriesOnDisk = buffer.readUInt16LE(eocdOffset + 8);
   const entriesTotal = buffer.readUInt16LE(eocdOffset + 10);
   const centralSize = buffer.readUInt32LE(eocdOffset + 12);
   let offset = buffer.readUInt32LE(eocdOffset + 16);
-  if (diskNumber !== 0 || centralDisk !== 0 || entriesOnDisk !== entriesTotal ||
-      entriesTotal === 0xffff || centralSize === 0xffffffff || offset === 0xffffffff ||
-      entriesTotal > MAX_ZIP_ENTRIES || offset + centralSize > eocdOffset) {
+  if (diskNumber !== 0 || centralDisk !== 0 || entriesOnDisk !== entriesTotal || entriesTotal === 0xffff ||
+      centralSize === 0xffffffff || offset === 0xffffffff || entriesTotal > MAX_ZIP_ENTRIES || offset + centralSize > eocdOffset) {
     throw new ServiceConflictError("O arquivo DOCX usa uma estrutura compactada não suportada ou excede os limites de segurança.");
   }
-
   let totalUncompressedSize = 0;
   let hasDocumentXml = false;
   for (let index = 0; index < entriesTotal; index += 1) {
@@ -81,8 +82,7 @@ function assertSafeDocxArchive(buffer: Buffer) {
     const nameStart = offset + 46;
     const nameEnd = nameStart + nameLength;
     const localHeaderOffset = buffer.readUInt32LE(offset + 42);
-    if (nameEnd + extraLength + commentLength > eocdOffset ||
-        uncompressedSize === 0xffffffff || compressedSize === 0xffffffff ||
+    if (nameEnd + extraLength + commentLength > eocdOffset || uncompressedSize === 0xffffffff || compressedSize === 0xffffffff ||
         localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
       throw new ServiceConflictError("O arquivo DOCX contém uma entrada ZIP inválida.");
     }
@@ -104,39 +104,107 @@ function assertSafeDocxArchive(buffer: Buffer) {
     } catch {
       throw new ServiceConflictError("O arquivo DOCX está corrompido ou excede o limite de descompactação.");
     }
-    if (uncompressed.length !== uncompressedSize) {
-      throw new ServiceConflictError("O arquivo DOCX contém tamanhos de entrada inconsistentes.");
-    }
+    if (uncompressed.length !== uncompressedSize) throw new ServiceConflictError("O arquivo DOCX contém tamanhos de entrada inconsistentes.");
     totalUncompressedSize += uncompressed.length;
-    if (totalUncompressedSize > MAX_UNCOMPRESSED_SIZE) {
-      throw new ServiceConflictError("O conteúdo descompactado do DOCX excede 20 MB.");
-    }
+    if (totalUncompressedSize > MAX_UNCOMPRESSED_SIZE) throw new ServiceConflictError("O conteúdo descompactado do DOCX excede 20 MB.");
     offset = nameEnd + extraLength + commentLength;
   }
   if (!hasDocumentXml) throw new ServiceConflictError("O arquivo não contém um documento Word válido.");
 }
 
+function childNodes(node: HtmlNode): HtmlNode[] {
+  return "childNodes" in node ? node.childNodes : [];
+}
+function tagName(node: HtmlNode): string | null {
+  return "tagName" in node ? node.tagName : null;
+}
+function textContent(node: HtmlNode): string {
+  if ("value" in node) return node.value;
+  return childNodes(node).map(textContent).join("");
+}
+function cleanText(value: string) {
+  return value.replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim();
+}
 function readOption(value: string) {
-  return value
-    .replace(/^\s*(?:[A-Ha-h][).:\-]|[-*•])\s*/, "")
-    .trim();
+  return cleanText(value).replace(/^\s*(?:[A-Ha-h][).:\-]|[-*•·])\s*/, "").trim();
 }
-
-function extractExplicitRequirement(value: string) {
-  const required = /\b(obrigat[oó]ria|obrigat[oó]rio|required)\b/i.test(value) || /\*\s*$/.test(value);
-  const optional = /\b(opcional|optional)\b/i.test(value);
-  return { required: required ? true : optional ? false : undefined, text: value.replace(/\s*[\[(]?\s*(?:obrigat[oó]ria|obrigat[oó]rio|required|opcional|optional)\s*[\])]?\s*/gi, " ").replace(/\s*\*\s*$/, "").trim() };
+function collectBlocks(nodes: HtmlNode[]): HtmlBlock[] {
+  const result: HtmlBlock[] = [];
+  const visit = (node: HtmlNode) => {
+    const tag = tagName(node);
+    if (tag === "ul" || tag === "ol") {
+      for (const child of childNodes(node)) {
+        if (tagName(child) === "li") result.push({ tag: "li", text: cleanText(textContent(child)), isListItem: true });
+        else visit(child);
+      }
+      return;
+    }
+    if (tag === "p" || /^h[1-6]$/.test(tag ?? "") || tag === "table") {
+      result.push({ tag, text: cleanText(textContent(node)), isListItem: false });
+      return;
+    }
+    for (const child of childNodes(node)) visit(child);
+  };
+  nodes.forEach(visit);
+  return result;
 }
-
+function mapExplicitType(value: string): ImportedQuestionType | undefined {
+  const normalized = value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/grade/.test(normalized)) return "MULTIPLE_CHOICE_GRID";
+  if (/selecao multipla|multipla escolha|varias respostas/.test(normalized)) return "MULTIPLE_CHOICE";
+  if (/selecao unica|escolha unica|uma resposta/.test(normalized)) return "SINGLE_CHOICE";
+  if (/resposta curta|texto curto/.test(normalized)) return "TEXT_SHORT";
+  if (/resposta longa|texto longo|dissertativa/.test(normalized)) return "TEXT_LONG";
+  if (/estrela|star rating/.test(normalized)) return "STAR_RATING";
+  if (/sim.?nao|yes.?no/.test(normalized)) return "YES_NO";
+  if (/email|e-mail/.test(normalized)) return "EMAIL";
+  if (/data/.test(normalized)) return "DATE";
+  if (/numero|numerica/.test(normalized)) return "NUMBER";
+  if (/escala/.test(normalized)) return "SCALE";
+  return undefined;
+}
+function parseRequirement(value: string): boolean | undefined {
+  const normalized = value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/\b(opcional|nao|false)\b/.test(normalized)) return false;
+  if (/\b(sim|obrigatoria|obrigatorio|required|true)\b/.test(normalized)) return true;
+  return undefined;
+}
 function inferQuestion(question: PendingQuestion, warnings: string[], number: number): ImportedQuestion {
-  const hint = `${question.text} ${question.hints.join(" ")}`.toLocaleLowerCase();
+  const hint = `${question.text} ${question.hints.join(" ")}`.toLocaleLowerCase("pt-BR");
   const base = {
     text: question.text,
     audience: "BOTH" as const,
-    required: question.required ?? false,
+    required: question.required ?? true,
     ...(question.hints.length ? { instructions: question.hints.join(" ").slice(0, 1000) } : {}),
   };
-  if (question.grid) return { ...base, type: "MULTIPLE_CHOICE_GRID", settings: question.grid };
+  if (question.explicitType === "MULTIPLE_CHOICE_GRID" || question.gridRows.length || question.gridColumns.length) {
+    if (question.gridRows.length < 1 || question.gridColumns.length < 2) {
+      warnings.push(`Revise a grade da pergunta ${number}; são necessárias ao menos uma linha e duas colunas.`);
+      return { ...base, type: "TEXT_LONG" };
+    }
+    return { ...base, type: "MULTIPLE_CHOICE_GRID", settings: {
+      rows: question.gridRows, columns: question.gridColumns, selectionMode: question.gridSelectionMode,
+    } };
+  }
+  if (question.explicitType) {
+    if (question.explicitType === "MULTIPLE_CHOICE" || question.explicitType === "SINGLE_CHOICE") {
+      if (question.options.length < 2) {
+        warnings.push(`Revise as alternativas da pergunta ${number}; foram encontradas menos de duas opções.`);
+        return { ...base, type: "TEXT_LONG" };
+      }
+      return {
+        ...base,
+        type: question.explicitType,
+        options: question.options,
+        ...(question.explicitType === "MULTIPLE_CHOICE" && question.maxSelections ? { maxSelections: question.maxSelections } : {}),
+        ...(question.explicitType === "MULTIPLE_CHOICE" && question.minSelections ? { minSelections: question.minSelections } : {}),
+      };
+    }
+    if (question.explicitType === "SCALE") return { ...base, type: "SCALE", minValue: 1, maxValue: 5 };
+    if (question.explicitType === "STAR_RATING") return { ...base, type: "STAR_RATING", minValue: 1, maxValue: 5 };
+    if (question.explicitType === "YES_NO") return { ...base, type: "YES_NO", options: ["Sim", "Não"] };
+    return { ...base, type: question.explicitType };
+  }
   if (/e-?mail|endereço eletrônico/.test(hint)) return { ...base, type: "EMAIL" };
   if (/\b(data|dd\/mm\/aaaa|dia\/m[eê]s\/ano)\b/.test(hint)) return { ...base, type: "DATE" };
   if (/\b(sim ou n[aã]o|sim\/n[aã]o|yes or no)\b/.test(hint)) return { ...base, type: "YES_NO", options: ["Sim", "Não"] };
@@ -148,169 +216,154 @@ function inferQuestion(question: PendingQuestion, warnings: string[], number: nu
   if (/\b(n[uú]mero|num[eé]rica|quantidade)\b/.test(hint)) return { ...base, type: "NUMBER" };
   if (/resposta curta|texto curto/.test(hint)) return { ...base, type: "TEXT_SHORT" };
   if (/resposta longa|texto longo|dissertativa|descreva|explique/.test(hint)) return { ...base, type: "TEXT_LONG" };
-
-  if (question.options.length) {
-    if (/selecione todas|mais de uma|v[aá]rias respostas|todas as op[cç][oõ]es/.test(hint)) {
-      return { ...base, type: "MULTIPLE_CHOICE", options: question.options };
-    }
-    if (!/apenas uma|somente uma|uma op[cç][aã]o|resposta [uú]nica/.test(hint)) {
-      warnings.push(`Revise o tipo de seleção da pergunta ${number}; as alternativas foram extraídas, mas o documento não declara se aceita várias respostas.`);
-    }
+  if (question.options.length >= 2) {
+    warnings.push(`Revise o tipo de seleção da pergunta ${number}; as alternativas foram extraídas, mas o documento não declara se aceita várias respostas.`);
     return { ...base, type: "SINGLE_CHOICE", options: question.options };
   }
-
   warnings.push(`Revise o tipo de resposta da pergunta ${number}; não foi possível identificá-lo com segurança.`);
   return { ...base, type: "TEXT_LONG" };
 }
-
-function childNodes(node: HtmlNode): HtmlNode[] {
-  return "childNodes" in node ? node.childNodes : [];
-}
-
-function tagName(node: HtmlNode): string | null {
-  return "tagName" in node ? node.tagName : null;
-}
-
-function textContent(node: HtmlNode): string {
-  if ("value" in node) return node.value;
-  return childNodes(node).map(textContent).join("");
-}
-
-function findDescendants(node: HtmlNode, tags: ReadonlySet<string>): HtmlNode[] {
-  return childNodes(node).flatMap((child) => [
-    ...(tags.has(tagName(child) ?? "") ? [child] : []),
-    ...findDescendants(child, tags),
-  ]);
+function createPending(text = ""): PendingQuestion {
+  return { text, options: [], hints: [], gridRows: [], gridColumns: [], gridSelectionMode: "SINGLE" };
 }
 
 export function parseSurveyDocumentHtml(html: string) {
-  const blocks = parseFragment(html).childNodes;
+  const blocks = collectBlocks(parseFragment(html).childNodes);
   const warnings: string[] = [];
   let name = "";
   const description: string[] = [];
+  let descriptionMode = false;
   let currentSection = { title: "Perguntas", description: "", questions: [] as ImportedQuestion[] };
   const sections: Array<typeof currentSection> = [];
   let pending: PendingQuestion | null = null;
   let detectedQuestions = 0;
   let hasExplicitSection = false;
+  let collectionMode: "options" | "rows" | "columns" | null = null;
 
   const flushQuestion = () => {
     if (!pending) return;
+    if (!pending.text.trim()) {
+      warnings.push("Um identificador de pergunta foi encontrado sem enunciado; revise o documento.");
+      pending = null;
+      collectionMode = null;
+      return;
+    }
     detectedQuestions += 1;
     currentSection.questions.push(inferQuestion(pending, warnings, detectedQuestions));
     pending = null;
+    collectionMode = null;
   };
   const flushSection = () => {
     flushQuestion();
-    if (currentSection.questions.length || sections.length === 0) sections.push(currentSection);
+    if (currentSection.questions.length) sections.push(currentSection);
     currentSection = { title: `Seção ${sections.length + 1}`, description: "", questions: [] };
   };
 
   for (const block of blocks) {
-    const tag = tagName(block);
-    const text = textContent(block).replace(/\s+/g, " ").trim();
+    const text = block.text;
     if (!text) continue;
-
-    if (tag && ["h1", "h2", "h3"].includes(tag)) {
-      const { required, text: cleanText } = extractExplicitRequirement(text);
-      if (/[?？]$/.test(cleanText) || /^\d+[.)]\s*/.test(cleanText)) {
-        flushQuestion();
-        pending = { text: cleanText.replace(/^\d+[.)]\s*/, ""), required, options: [], hints: [] };
-      } else if (!name) {
-        name = cleanText;
-      } else {
-        flushSection();
-        currentSection.title = cleanText;
-        hasExplicitSection = true;
-      }
-      continue;
-    }
+    const tag = block.tag;
 
     if (tag === "table") {
-      const rows = findDescendants(block, new Set(["tr"])).map((row) =>
-        findDescendants(row, new Set(["th", "td"])).map((cell) => textContent(cell).replace(/\s+/g, " ").trim())
-      ).filter((row) => row.some(Boolean));
-      if (rows.length >= 2 && rows[0]!.length >= 3 && rows.every((row) => row.length === rows[0]!.length)) {
-        const columns = rows[0]!.slice(1).filter(Boolean);
-        const gridRows = rows.slice(1).map((row) => row[0] ?? "").filter(Boolean);
-        if (columns.length >= 2 && gridRows.length) {
-          const promptQuestion = pending;
-          pending = null;
-          const prompt = rows[0]![0] ?? "";
-          const questionText = promptQuestion?.text ?? (prompt && !/^(pergunta|quest[aã]o|item)$/i.test(prompt) ? prompt : "");
-          if (!questionText) {
-            warnings.push("Uma grade não foi importada porque seu enunciado não pôde ser identificado; adicione a pergunta manualmente após revisar o documento.");
-            continue;
-          }
-          const extracted = extractExplicitRequirement(questionText || "Pergunta da grade");
-          currentSection.questions.push({
-            text: extracted.text,
-            type: "MULTIPLE_CHOICE_GRID",
-            audience: "BOTH",
-            required: promptQuestion?.required ?? extracted.required ?? false,
-            ...(promptQuestion?.hints.length ? { instructions: promptQuestion.hints.join(" ").slice(0, 1000) } : {}),
-            settings: {
-              rows: gridRows,
-              columns,
-              selectionMode: promptQuestion && /selecione todas|mais de uma|v[aá]rias respostas/.test(`${promptQuestion.text} ${promptQuestion.hints.join(" ")}`.toLocaleLowerCase()) ? "MULTIPLE" : "SINGLE",
-            },
-          });
-          detectedQuestions += 1;
-        } else {
-          if (!pending) {
-            warnings.push("Uma tabela não pôde ser associada com segurança a uma pergunta; revise-a manualmente.");
-          } else {
-            pending.options.push(...rows.flatMap((row) => row).map(readOption).filter(Boolean));
-          }
-        }
-      } else if (pending && rows.length) {
-        pending.options.push(...rows.flatMap((row) => row).map(readOption).filter(Boolean));
-      } else {
-        warnings.push("Uma tabela não pôde ser interpretada com segurança; confira o documento original.");
+      warnings.push("Uma tabela foi encontrada; confira se seu conteúdo deve ser convertido manualmente em uma grade.");
+      continue;
+    }
+    if (tag === "h1" || /^SE[CÇ][ÃA]O\s*\d*/i.test(text)) {
+      const sectionMatch = text.match(/^(?:SE[CÇ][ÃA]O|PARTE)\s*\d*\s*[–—:-]?\s*(.*)$/i);
+      if (sectionMatch) {
+        flushSection();
+        currentSection.title = sectionMatch[1]?.trim() || text;
+        hasExplicitSection = true;
+        descriptionMode = false;
+        continue;
       }
-      continue;
     }
-
-    const { required, text: cleanText } = extractExplicitRequirement(text);
-    if (!pending && /^(se[cç][aã]o|parte)\s+\d+/i.test(cleanText)) {
-      flushSection();
-      currentSection.title = cleanText;
-      hasExplicitSection = true;
-      continue;
-    }
-    const questionNumber = cleanText.match(/^\s*\d+\s*[.)-]\s*/);
-    const isQuestion = Boolean(questionNumber || /[?？]$/.test(cleanText));
-    if (isQuestion) {
+    const questionMarker = text.match(/^PERGUNTA\s*(?:N[º°.]?\s*)?(\d+)\s*[:.–-]?\s*(.*)$/i);
+    if ((tag === "h2" && questionMarker) || questionMarker) {
       flushQuestion();
-      pending = {
-        text: cleanText.replace(/^\s*\d+\s*[.)-]\s*/, ""),
-        required,
-        options: [],
-        hints: [],
-      };
+      pending = createPending(questionMarker[2] ?? "");
+      descriptionMode = false;
       continue;
     }
 
-    const option = readOption(cleanText);
-    const isOption = option !== cleanText || /^[-*•]\s*/.test(cleanText);
-    if (pending && isOption) {
-      pending.options.push(option);
+    if (/^DESCRI[CÇ][ÃA]O(?:\s+DO\s+FORMUL[ÁA]RIO)?\s*:?(?:\s*)$/i.test(text)) {
+      descriptionMode = true;
       continue;
     }
-    if (pending && /^(resposta|selecione|marque|assinale|formato|tipo de resposta|obrigat[oó]ria|opcional|apenas uma|m[uú]ltiplas?)/i.test(cleanText)) {
-      pending.hints.push(cleanText);
-      const explicit = extractExplicitRequirement(cleanText).required;
-      if (explicit !== undefined) pending.required = explicit;
+    if (/^T[IÍ]TULO\s*:/i.test(text)) {
+      name = text.replace(/^T[IÍ]TULO\s*:/i, "").trim();
       continue;
     }
-    if (pending) {
-      warnings.push(`O trecho "${cleanText.slice(0, 100)}" foi anexado como instrução para revisão; não foi convertido em pergunta.`);
-      pending.hints.push(cleanText);
+    if (/^DESCRI[CÇ][ÃA]O\s*:/i.test(text)) {
+      description.push(text.replace(/^DESCRI[CÇ][ÃA]O\s*:/i, "").trim());
+      descriptionMode = true;
       continue;
     }
-    if (!name) name = cleanText;
-    else if (hasExplicitSection && currentSection.questions.length === 0 && !currentSection.description) currentSection.description = cleanText;
-    else if (description.length < 3) description.push(cleanText);
+    if (descriptionMode && !pending) {
+      if (!name) name = text;
+      else description.push(text);
+      continue;
+    }
+
+    if (!pending && !hasExplicitSection && !name) {
+      name = text;
+      continue;
+    }
+    if (!pending) {
+      if (hasExplicitSection && currentSection.questions.length === 0 && !currentSection.description) currentSection.description = text;
+      else if (description.length < 3) description.push(text);
+      continue;
+    }
+
+    if (!pending.text) {
+      pending.text = text;
+      collectionMode = null;
+      continue;
+    }
+
+    const typeMatch = text.match(/^Tipo\s+de\s+resposta\s*:\s*(.+)$/i) || text.match(/^TIPO\s*:\s*(.+)$/i);
+    if (typeMatch) {
+      const mapped = mapExplicitType(typeMatch[1]!);
+      if (mapped) pending.explicitType = mapped;
+      else warnings.push(`Tipo de resposta não reconhecido na pergunta ${detectedQuestions + 1}: ${typeMatch[1]}.`);
+      collectionMode = null;
+      continue;
+    }
+    const requiredMatch = text.match(/^(?:Obrigatoriedade|Obrigat[oó]ria)\s*:\s*(.+)$/i);
+    if (requiredMatch) {
+      pending.required = parseRequirement(requiredMatch[1]!);
+      collectionMode = null;
+      continue;
+    }
+    const maxMatch = text.match(/^(?:Limite|M[áa]ximo)\s+de\s+sele[cç][ãa]o(?:\s*|es\s*)\s*:\s*(?:at[eé]\s*)?(\d+)/i);
+    if (maxMatch) {
+      pending.maxSelections = Number(maxMatch[1]);
+      collectionMode = null;
+      continue;
+    }
+    if (/^Alternativas\s*:?$/i.test(text)) { collectionMode = "options"; continue; }
+    if (/^Linhas\s+da\s+grade\s*:?$/i.test(text)) { collectionMode = "rows"; continue; }
+    if (/^Colunas(?:\s*\/\s*op[cç][õo]es\s+de\s+resposta)?\s*:?$/i.test(text)) { collectionMode = "columns"; continue; }
+
+    if (block.isListItem) {
+      const option = readOption(text);
+      if (collectionMode === "rows") pending.gridRows.push(option);
+      else if (collectionMode === "columns") pending.gridColumns.push(option);
+      else if (collectionMode === "options") pending.options.push(option);
+      else pending.options.push(option);
+      continue;
+    }
+    if (collectionMode) collectionMode = null;
+    if (/^Limite de sele[cç][ãa]o/i.test(text)) {
+      const limit = text.match(/(\d+)/);
+      if (limit) pending.maxSelections = Number(limit[1]);
+      continue;
+    }
+    if (/^Tipo de resposta/i.test(text)) {
+      pending.hints.push(text);
+      continue;
+    }
+    pending.hints.push(text);
   }
   flushSection();
 
@@ -331,24 +384,20 @@ export function parseSurveyDocumentHtml(html: string) {
     sections: normalizedSections,
     questions: [],
   });
-  const draft = { ...parsedDraft, sections: normalizedSections };
-  return { draft, warnings: [...new Set(warnings)] };
+  return { draft: { ...parsedDraft, sections: normalizedSections }, warnings: [...new Set(warnings)] };
 }
 
 export class DocxSurveyImportService {
   import(context: TenantContext, fileName: string, buffer: Buffer) {
     requirePermission(context.role, "surveys:write");
-    if (!fileName.toLocaleLowerCase().endsWith(".docx")) {
-      throw new ServiceConflictError("Envie um arquivo .docx.");
-    }
+    if (!fileName.toLocaleLowerCase().endsWith(".docx")) throw new ServiceConflictError("Envie um arquivo .docx.");
     assertSafeDocxArchive(buffer);
     return mammoth.convertToHtml({ buffer }, { externalFileAccess: false })
       .then((result) => {
         const imported = parseSurveyDocumentHtml(result.value);
-        const parserWarnings = result.messages
-          .filter((message) => message.type === "warning")
-          .map((message) => `DOCX: ${message.message}`);
+        const parserWarnings = result.messages.filter((message) => message.type === "warning").map((message) => `DOCX: ${message.message}`);
         return { ...imported, warnings: [...new Set([...imported.warnings, ...parserWarnings])] };
       });
   }
 }
+
