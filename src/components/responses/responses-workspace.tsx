@@ -16,13 +16,13 @@ type ResponseItem = {
   receivedAt: string;
   answers: Answer[];
   form?: {
-    survey?: { name: string } | null;
+    survey?: { id: string; name: string } | null;
     cycle?: { name: string; client?: { name: string } | null } | null;
   } | null;
   cycleIntegration?: {
     cycle?: {
       name: string;
-      survey?: { name: string } | null;
+      survey?: { id: string; name: string } | null;
       client?: { name: string } | null;
     } | null;
   } | null;
@@ -77,6 +77,7 @@ export default function ResponsesWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [surveyId, setSurveyId] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [selectedResponse, setSelectedResponse] = useState<ResponseItem | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -182,19 +183,37 @@ export default function ResponsesWorkspace({
     return () => { active = false; };
   }, [companyId]);
 
+  const surveyOptions = useMemo(() => {
+    const options = new Map<string, string>();
+
+    responses.forEach((item) => {
+      const survey = item.form?.survey ?? item.cycleIntegration?.cycle?.survey;
+      if (survey?.id && survey.name) options.set(survey.id, survey.name);
+    });
+
+    return Array.from(options, ([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }, [responses]);
+
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
-    if (!term) return responses;
+
     return responses.filter((item) => {
       const cycle = item.form?.cycle ?? item.cycleIntegration?.cycle;
-      const survey = item.form?.survey?.name ?? item.cycleIntegration?.cycle?.survey?.name ?? "";
+      const survey = item.form?.survey ?? item.cycleIntegration?.cycle?.survey;
+      const matchesSurvey = !surveyId || survey?.id === surveyId;
+
+      if (!matchesSurvey) return false;
+      if (!term) return true;
+
       const text = [
         respondentCompany(item), item.respondentEmail ?? "", cycle?.name ?? "", cycle?.client?.name ?? "",
-        survey, ...item.answers.map((a) => `${a.question.text} ${displayValue(a.value)}`)
+        survey?.name ?? "", ...item.answers.map((a) => `${a.question.text} ${displayValue(a.value)}`)
       ].join(" ").toLocaleLowerCase();
+
       return text.includes(term);
     });
-  }, [responses, search]);
+  }, [responses, search, surveyId]);
 
   async function openPlanForm(item: ResponseItem) {
     setSelectedResponse(item);
@@ -297,7 +316,7 @@ export default function ResponsesWorkspace({
         <div className="panel p-4">
           <p className="text-xs text-slate-500">Pesquisas respondidas</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">
-            {new Set(responses.map(r => r.form?.survey?.name ?? r.cycleIntegration?.cycle?.survey?.name).filter(Boolean)).size}
+            {new Set(filtered.map(r => r.form?.survey?.id ?? r.cycleIntegration?.cycle?.survey?.id).filter(Boolean)).size}
           </p>
         </div>
       </div>
@@ -308,10 +327,22 @@ export default function ResponsesWorkspace({
             <h2 className="text-sm font-bold text-slate-900">Todas as respostas</h2>
             <p className="mt-1 text-xs text-slate-500">Selecione uma resposta para visualizar as avaliações.</p>
           </div>
-          <div className="relative w-full sm:max-w-xs">
-            <Search className="absolute left-3 top-2.5 text-slate-400" size={15}/>
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar respostas..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs outline-none focus:border-indigo-400"/>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <select
+              value={surveyId}
+              onChange={e => setSurveyId(e.target.value)}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-indigo-400 sm:min-w-52"
+            >
+              <option value="">Todas as pesquisas</option>
+              {surveyOptions.map(item => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="absolute left-3 top-2.5 text-slate-400" size={15}/>
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar respostas..."
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs outline-none focus:border-indigo-400"/>
+            </div>
           </div>
         </div>
 

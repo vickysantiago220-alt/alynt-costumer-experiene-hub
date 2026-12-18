@@ -141,7 +141,7 @@ export async function GET(request: Request) {
       ...(input.clientId
         ? {
             OR: [
-              { form: { is: { clientId: input.clientId } } },
+              { formScope: { is: { clientId: input.clientId } } },
               { cycleIntegration: { is: { cycle: { is: { clientId: input.clientId } } } } },
             ],
           }
@@ -159,7 +159,7 @@ export async function GET(request: Request) {
           respondentEmail: true,
           respondentAudience: true,
           submittedAt: true,
-          form: {
+          formScope: {
             select: {
               id: true,
               name: true,
@@ -173,7 +173,7 @@ export async function GET(request: Request) {
               cycle: { select: { id: true, name: true, client: { select: { id: true, name: true } } } },
             },
           },
-          answers: {
+          answersByScope: {
             select: {
               value: true,
               question: {
@@ -225,7 +225,7 @@ export async function GET(request: Request) {
       const survey = surveyMap.get(response.surveyId);
       if (survey) surveyCounts.set(survey.id, (surveyCounts.get(survey.id) ?? 0) + 1);
 
-      for (const answer of response.answers) {
+      for (const answer of response.answersByScope) {
         const question = answer.question;
         const section = question.section;
         const key = question.id;
@@ -302,9 +302,9 @@ export async function GET(request: Request) {
     for (const response of responses) {
       const survey = surveyMap.get(response.surveyId);
       const revision = survey?.revisions[0];
-      const project = response.form?.cycle ?? response.cycleIntegration?.cycle;
-      const client = response.form?.client ?? project?.client;
-      for (const answer of response.answers) {
+      const project = response.formScope?.cycle ?? response.cycleIntegration?.cycle;
+      const client = response.formScope?.client ?? project?.client;
+      for (const answer of response.answersByScope) {
         const section = answer.question.section?.title ?? "Perguntas";
         const grid = answer.question.type === "MULTIPLE_CHOICE_GRID" ? gridRows(answer.value) : [];
         if (grid.length) {
@@ -389,9 +389,9 @@ export async function GET(request: Request) {
         respondentEmail: response.respondentEmail,
         respondentAudience: response.respondentAudience,
         submittedAt: response.submittedAt,
-        project: response.form?.cycle?.name ?? response.cycleIntegration?.cycle?.name ?? null,
-        client: response.form?.client?.name ?? response.form?.cycle?.client?.name ?? response.cycleIntegration?.cycle?.client?.name ?? null,
-        answers: response.answers.map((answer) => ({
+        project: response.formScope?.cycle?.name ?? response.cycleIntegration?.cycle?.name ?? null,
+        client: response.formScope?.client?.name ?? response.formScope?.cycle?.client?.name ?? response.cycleIntegration?.cycle?.client?.name ?? null,
+        answers: response.answersByScope.map((answer) => ({
           questionId: answer.question.id,
           question: answer.question.text,
           type: answer.question.type,

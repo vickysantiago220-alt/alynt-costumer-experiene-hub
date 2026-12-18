@@ -20,7 +20,7 @@ describe("SurveyAnalyticsService", () => {
       submittedAt,
       respondentEmail: null,
       respondentAudience: "CONSULTORIA",
-      answers: [{
+      answersByScope: [{
         value: "Necessito de automação",
         question: { id: "question-a", text: "Qual necessidade?", type: "TEXT_LONG", position: 1, audience: "CONSULTORIA" },
       }],
@@ -66,7 +66,7 @@ describe("SurveyAnalyticsService", () => {
           submittedAt,
           respondentEmail: null,
           respondentAudience: "CLIENTE",
-          answers: [{
+          answersByScope: [{
             value: "=1+1",
             question: { id: "question-a", text: "Resposta", type: "TEXT_SHORT", position: 1, audience: "CLIENTE" },
           }],
@@ -94,13 +94,13 @@ describe("SurveyAnalyticsService", () => {
       submittedAt: new Date("2026-12-17T15:00:00.000Z"),
       respondentEmail: null,
       respondentAudience: "CLIENTE",
-      answers: [
+      answersByScope: [
         { value: ["A", "B"], question: { id: "multi", text: "Opções", type: "MULTIPLE_CHOICE", position: 1, audience: "CLIENTE" } },
         { value: { Facilidade: "Alta", Preço: ["Baixo", "Alto"] }, question: { id: "grid", text: "Grade", type: "MULTIPLE_CHOICE_GRID", position: 2, audience: "CLIENTE" } },
         { value: true, question: { id: "boolean", text: "Sim ou não", type: "YES_NO", position: 3, audience: "CLIENTE" } },
       ],
     };
-    const questions = response.answers.map(({ question }) => question);
+    const questions = response.answersByScope.map(({ question }) => question);
     const prisma = {
       survey: { findFirst: vi.fn(async () => ({ id: "survey-a", name: "Pesquisa", revisions: [{ id: "revision-a" }] })) },
       response: { findMany: vi.fn(async () => [response]) },

@@ -547,19 +547,21 @@ export class QuestionService {
 export class ResponseService {
   constructor(private readonly prisma: PrismaClient) {}
 
+
   async list(context: TenantContext, cycleId?: string) {
     requirePermission(context.role, "responses:read");
-    return this.prisma.response.findMany({
+
+    const responses = await this.prisma.response.findMany({
       where: { ...scoped(context), ...(cycleId ? { cycleId } : {}) },
       include: {
-        answers: {
+        answersByScope: {
           include: {
             question: {
               select: { id: true, text: true, type: true, position: true },
             },
           },
         },
-        form: {
+        formScope: {
           include: {
             survey: { select: { id: true, name: true } },
             cycle: {
@@ -582,9 +584,14 @@ export class ResponseService {
       },
       orderBy: { submittedAt: "desc" },
     });
-  }
 
-  async submit(context: TenantContext, input: unknown) {
+    return responses.map(({ answersByScope, formScope, ...response }) => ({
+      ...response,
+      answers: answersByScope,
+      form: formScope,
+    }));
+  }
+async submit(context: TenantContext, input: unknown) {
     requirePermission(context.role, "responses:write");
     try {
       return await this.prisma.$transaction(async (tx) => {

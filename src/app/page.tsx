@@ -5,14 +5,12 @@ import {
   Activity,
   ClipboardList,
   MessageSquareText,
-  Target,
   TrendingUp,
 } from "lucide-react";
 import AppShell from "@/components/app-shell";
 import SurveysWorkspace from "@/components/surveys/surveys-workspace";
 import AnalyticsWorkspace from "@/components/reports/analytics-workspace";
 import ResponsesWorkspace from "@/components/responses/responses-workspace";
-import ActionPlansWorkspace from "@/components/action-plans/action-plans-workspace";
 import CompaniesAccessWorkspace from "@/components/companies/companies-access-workspace";
 import type { CompanyKey } from "@/lib/mock-data";
 import { tenantViewKey } from "@/lib/tenancy/view-key";
@@ -106,7 +104,6 @@ function Dashboard({
     { label: "PESQUISAS", value: summary?.surveys, icon: ClipboardList },
     { label: "CICLOS ABERTOS", value: summary?.openCycles, icon: Activity },
     { label: "RESPOSTAS", value: summary?.responses, icon: MessageSquareText },
-    { label: "PLANOS EM ABERTO", value: summary?.openActionPlans, icon: Target },
   ];
 
   const nps = summary?.nps;
@@ -344,12 +341,7 @@ export default function Home() {
             companyId={companyId}
             companyName={companyName}
           />
-        ) : page === "Planos de ação" ? (
-          <ActionPlansWorkspace
-            key={tenantViewKey(companyId)}
-            companyId={companyId}
-            companyName={companyName}
-          />
+
         ) : page === "Relatórios" ? (
           <AnalyticsWorkspace
             key={tenantViewKey(companyId)}

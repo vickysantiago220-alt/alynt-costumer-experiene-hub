@@ -57,6 +57,7 @@ export class SurveyAnalyticsService {
       ...(filters.cycleId ? { cycleId: filters.cycleId } : {}),
       ...(filters.audience ? { respondentAudience: filters.audience } : {}),
     };
+
     const [responses, questions] = await Promise.all([
       this.prisma.response.findMany({
         where,
@@ -65,7 +66,7 @@ export class SurveyAnalyticsService {
           submittedAt: true,
           respondentEmail: true,
           respondentAudience: true,
-          answers: {
+          answersByScope: {
             select: {
               value: true,
               question: {
@@ -88,12 +89,14 @@ export class SurveyAnalyticsService {
     ]);
 
     const answerRows = responses.flatMap((response) =>
-      response.answers.map((answer) => ({ response, answer }))
+      response.answersByScope.map((answer) => ({ response, answer }))
     );
+
     const questionReports = questions.map((question) => {
       const entries = answerRows.filter(({ answer }) => answer.question.id === question.id);
       const textQuestion = ["TEXT", "TEXT_SHORT", "TEXT_LONG"].includes(question.type);
       const distribution = new Map<string, number>();
+
       if (!textQuestion) {
         for (const { answer } of entries) {
           for (const label of objectiveValues(question.type, answer.value)) {
@@ -138,6 +141,7 @@ export class SurveyAnalyticsService {
   async exportCsv(context: TenantContext, surveyId: string, filters: AnalyticsFilters = {}) {
     const report = await this.get(context, surveyId, filters);
     const questionIds = report.questions.map((question) => question.id);
+
     const headers = [
       "ID resposta",
       "Data de envio",
@@ -145,8 +149,10 @@ export class SurveyAnalyticsService {
       "E-mail",
       ...report.questions.map((question) => question.text),
     ];
+
     const rows = report.exportRows.map((response) => {
-      const values = new Map(response.answers.map((answer) => [answer.question.id, answer.value]));
+      const values = new Map(response.answersByScope.map((answer) => [answer.question.id, answer.value]));
+
       return [
         response.id,
         response.submittedAt.toISOString(),

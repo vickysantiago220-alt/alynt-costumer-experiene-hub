@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import {
   Activity, BarChart3, Building2, ChevronDown, CircleHelp, ClipboardList,
-  FileText, LayoutDashboard, Link2, LogOut, Menu, MessageSquareText,
-  Settings, ShieldCheck, Target, Users, X
+  FileText, LayoutDashboard, LogOut, Menu, MessageSquareText,
+  Settings, ShieldCheck, Users, X
 } from "lucide-react";
 import type { CompanyKey } from "@/lib/mock-data";
 
@@ -34,9 +34,7 @@ const nav = [
   { label: "Visão geral", icon: LayoutDashboard, section: "WORKSPACE" },
   { label: "Pesquisas", icon: ClipboardList },
   { label: "Respostas", icon: MessageSquareText },
-  { label: "Planos de ação", icon: Target },
   { label: "Relatórios", icon: BarChart3, section: "ANÁLISES" },
-  { label: "Integrações", icon: Link2, section: "CONFIGURAÇÕES" },
   { label: "Empresas e acessos", icon: ShieldCheck },
 ];
 
